@@ -1,0 +1,29 @@
+==> SRIM-2013.00 This file controls TRIM Calculations.
+Ion: Z1 , M1, Energy (keV), Angle,Number,Bragg Corr,AutoSave Number.
+5 11 .1 0 1 1 1
+Cascades, Random Number Seed, Reminders
+8 31415 27183
+Diskfiles: Ranges, Backscatt, Transmit, Sputtered, Collisions, EXYZ
+1 1 1 1 0 0
+Target material : Number of Elements & Layers
+"session05" 1 2
+PlotType; Plot Depths: Xmin, Xmax
+5 0 200
+Target Elements: Z Mass
+Atom 1 = C =     6 1.2e1
+Layer Layer Name Width Density Stoich
+Numb. Description Ang g/cm3
+1 "front" 20 2.2 1
+2 "rear" 180 2.2 1
+0 Target layer phases
+0 0
+Target Compound Corrections
+1 1
+Individual target atom displacement energies (eV)
+28
+Individual target atom lattice binding energies (eV)
+3
+Individual target atom surface binding energies (eV)
+7.4
+Stopping Power Version
+0

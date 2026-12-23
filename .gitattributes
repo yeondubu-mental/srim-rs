@@ -1,0 +1,2 @@
+# The tests compare bytes and hashes: never convert line endings.
+* -text

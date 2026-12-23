@@ -1,0 +1,41 @@
+============================== SRIM-2013.00 ==============================
+==============================================================================
+====== SRIM Outputs\RANGE_3D.txt : File of Final Ion Positions =====
+
+Ion =  B (05)   Ion Mass= 011.0000
+Energy  = 1000000.E-06 keV
+Ion Angle to Surface = 00.0 degrees
+==================== TARGET =======================
+  Layer # 1 - carbon
+  Layer # 1 - Bottom Depth=100000.E-02 A
+  Layer # 1 - Density =0002.2000 g/cm3
+  Layer # 1 -  100 % of  C
+様様様様様様様様様様様様様様様様様様様様様様様様様様
+                                            
+Ion       Depth  X   Lateral Y   Lateral Z  
+Number    (Angstrom) (Angstrom)  (Angstrom) 
+-------  ----------- ----------- -----------
+0000001   3.0709E+01  1.0213E+01  3.1983E+01
+0000002   6.2451E+01  9.8757E+00 -6.3928E+00
+ 
+---------------------   Resuming the Calculation -------------------------
+---------------------   18:42:26 on 11-06-2026   -------------------------
+============================== SRIM-2013.00 ==============================
+==============================================================================
+====== SRIM Outputs\RANGE_3D.txt : File of Final Ion Positions =====
+
+Ion =  B (05)   Ion Mass= 011.0000
+Energy  = 1000000.E-06 keV
+Ion Angle to Surface = 00.0 degrees
+==================== TARGET =======================
+  Layer # 1 - carbon
+  Layer # 1 - Bottom Depth=100000.E-02 A
+  Layer # 1 - Density =0002.2000 g/cm3
+  Layer # 1 -  100 % of  C
+様様様様様様様様様様様様様様様様様様様様様様様様様様
+                                            
+Ion       Depth  X   Lateral Y   Lateral Z  
+Number    (Angstrom) (Angstrom)  (Angstrom) 
+-------  ----------- ----------- -----------
+0000003   5.9276E+01 -1.2640E+01 -1.9043E+01
+0000004   2.8487E+01 -2.3199E+01  8.7019E-01

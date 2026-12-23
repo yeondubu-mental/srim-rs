@@ -1,0 +1,7 @@
+Ion = Carbon      , Mass = 12
+Tgt =  C +  H (Solid), Density = .93 g/cm3
+Stopping Units = L.S.S. reduced units
+Energy(keV)  S(Elec)    S(Nuc)
+2.000E+00   1.189E-01  3.621E-01 
+1.000E+01   2.658E-01  2.806E-01 
+1.000E+02   7.315E-01  8.484E-02 

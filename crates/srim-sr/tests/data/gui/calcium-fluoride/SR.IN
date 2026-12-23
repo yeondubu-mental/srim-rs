@@ -1,0 +1,16 @@
+---Stopping/Range Input Data (Number-format: Period = Decimal Point)
+---Output File Name
+"Hydrogen in Calcium Fluoride (ICRU-130)"
+---Ion(Z), Ion Mass(u)
+1   1.008
+---Target Data: (Solid=0,Gas=1), Density(g/cm3), Compound Corr.
+0    3.18    1
+---Number of Target Elements
+ 2 
+---Target Elements: (Z), Target name, Stoich, Target Mass(u)
+9   "Fluorine"               66.66711      18.998
+20   "Calcium"               33.33289      40.08
+---Output Stopping Units (1-8)
+ 5
+---Ion Energy : E-Min(keV), E-Max(keV)
+ 20    2000

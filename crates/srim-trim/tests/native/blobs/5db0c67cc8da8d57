@@ -1,0 +1,31 @@
+----TRIM.cfg : TRIM Color Configuration----
+
+[Ion Colors - MOVE, STOP]
+4 5
+
+[12 Recoil Colors - MOVE, STOP]
+ 1             4227327       837122 
+ 2             15982183      16417654 
+3 4455 7788
+ 4             16777088      13814035 
+ 5             13159423      9673727 
+ 6             16760769      16711680 
+ 7             8421376       65280 
+ 8             6422724       12615935 
+ 9             8388736       16716287 
+ 10            4755857       8700353 
+ 11            9408399       12566463 
+ 12            16777215      255 
+
+[Distribution Plot Labels - SIZE, COLOR]
+8 9999
+
+[4 Distribution Plot Colors]
+110000 220000 330000 440000
+
+[Plot Background, Outer Box, Axes, Layer Lines, Layer Names]
+123 456 789 321 654
+
+Maximum number of secondary recoils (default=20000)
+ 5 
+Note: 100k recoils requires 2MB of memory, 1M recoils requires 35MB.

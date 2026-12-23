@@ -1,0 +1,15 @@
+---Stopping/Range Input Data (Number-format: Period = Decimal Point)
+---Output File Name
+"Z35_Si_u4"
+---Ion(Z), Ion Mass(u)
+35   79.904
+---Target Data: (Solid=0,Gas=1), Density(g/cm3), Compound Corr.
+0    2.321    1
+---Number of Target Elements
+ 1 
+---Target Elements: (Z), Target name, Stoich, Target Mass(u)
+14   "Si"   1   28.086
+---Output Stopping Units (1-8)
+ 4
+---Ion Energy : E-Min(keV), E-Max(keV)
+ 2    30000

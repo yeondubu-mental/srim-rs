@@ -1,0 +1,40 @@
+ ==================================================================
+              Calculation using SRIM-2006 
+              SRIM version ---> SRIM-2012.01
+              Calc. date   ---> November 06, 2026 
+ ==================================================================
+
+ Disk File Name = session05.txt
+
+ Ion = Hydrogen     [1] , Mass = 1 amu
+
+ Density =  2.3300E+00 g/cm3 = 4.9958E+22 atoms/cm3
+ ======= Target  Composition ========
+    Atom   Atom   Atomic    Mass     
+    Name   Numb   Percent   Percent  
+    ----   ----   -------   -------  
+     Si     14    100.00    100.00   
+ ====================================
+ Bragg Correction = 0.00%
+ Stopping Units =  MeV/(mg/cm2) 
+ See bottom of Table for other Stopping units 
+
+ Ion = Hydrogen     [1] , Mass = 1 amu
+
+   Ion        dE/dx      dE/dx     Projected  Longitudinal   Lateral
+  Energy      Elec.      Nuclear     Range     Straggling   Straggling
+-----------  ---------- ---------- ----------  ----------  ----------
+    1.1 eV    3.686E-03  1.591E-03       2 A         4 A         3 A   
+-----------------------------------------------------------
+ Multiply Stopping by        for Stopping Units
+ -------------------        ------------------
+  2.3299E+01                eV/Angstrom 
+  2.3299E+02                keV/micron   
+  2.3299E+02                MeV/mm       
+  1.0000E+00                keV/(ug/cm2) 
+  1.0000E+00                MeV/(mg/cm2) 
+  1.0000E+03                keV/(mg/cm2) 
+  4.6637E+01                 eV/(1E15 atoms/cm2)
+  2.9879E+01                L.S.S. reduced units
+ ==================================================================
+ (C) 1984,1989,1992,1998,2006 by J.P. Biersack and J.F. Ziegler

@@ -1,0 +1,5 @@
+Ion = Hydrogen    , Mass = 1
+Tgt =  O (Gas), Density = 2.2 g/cm3
+Stopping Units = eV/Angstrom 
+Energy(keV)  S(Elec)    S(Nuc)
+2.000E+00   2.119E+00  3.211E-01 

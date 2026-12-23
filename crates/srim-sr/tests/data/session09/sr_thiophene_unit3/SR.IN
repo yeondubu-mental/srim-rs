@@ -1,0 +1,17 @@
+---Stopping/Range Input Data (Number-format: Period = Decimal Point)
+---Output File Name
+"Helium in Thiophene (ICRU-640)"
+---Ion(Z), Ion Mass(u)
+2   4.003
+---Target Data: (Solid=0,Gas=1), Density(g/cm3), Compound Corr.
+0    1.0649    1.032752
+---Number of Target Elements
+ 3 
+---Target Elements: (Z), Target name, Stoich, Target Mass(u)
+1   "Hydrogen"               4             1.008
+6   "Carbon"                 4             12.011
+16   "Sulfur"                1             32.066
+---Output Stopping Units (1-8)
+ 3
+---Ion Energy : E-Min(keV), E-Max(keV)
+ 20    2000

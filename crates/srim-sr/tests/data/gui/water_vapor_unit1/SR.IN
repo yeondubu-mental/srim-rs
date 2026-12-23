@@ -1,0 +1,16 @@
+---Stopping/Range Input Data (Number-format: Period = Decimal Point)
+---Output File Name
+"Hydrogen in Water vapor (ICRU-277)"
+---Ion(Z), Ion Mass(u)
+1   1.008
+---Target Data: (Solid=0,Gas=1), Density(g/cm3), Compound Corr.
+1    .00075618    .94
+---Number of Target Elements
+ 2 
+---Target Elements: (Z), Target name, Stoich, Target Mass(u)
+1   "Hydrogen"               2             1.008
+8   "Oxygen"                 1             15.999
+---Output Stopping Units (1-8)
+ 1
+---Ion Energy : E-Min(keV), E-Max(keV)
+ 20    2000

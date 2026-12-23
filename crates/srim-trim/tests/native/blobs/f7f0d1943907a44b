@@ -1,0 +1,13 @@
+=================  TRANSMIT.txt : File of Transmitted Ions  ==================
+=  This file tabulates the kinetics of ions or atoms leaving the target.     =
+=  Column #1: S= Sputtered Atom, B= Backscattered Ion, T= Transmitted Ion.   =
+=  Col.#2: Ion Number, Col.#3: Z of atom leaving, Col.#4: Atom energy (eV).  =
+=  Col.#5-7: Last location:  X= Depth into target, Y,Z= Transverse axes.     =
+=  Col.#8-10: Cosines of final trajectory.                                   =
+= *** This data file is in the same format as TRIM.DAT (see manual for uses).=
+====== TRIM Calc.=  H(10 keV) ==> Layer 1(  2 um) ============================
+ Ion  Atom   Energy        Depth       Lateral-Position        Atom Direction      
+ Numb Numb    (eV)          X(A)        Y(A)       Z(A)      Cos(X)  Cos(Y) Cos(Z) 
+T    1  1 .9991313E+04   2000336E-02  .1098E+02 -.4671E+01   .9999974  .0019390  .0012007
+T    2  1 .9997109E+04   2002886E-02 -.8431E+00 -.1118E+02   .9999940 -.0016925 -.0030288
+T    3  1 .9984511E+04   2000435E-02 -.2461E+02  .8221E+01   .9999989 -.0013605  .0006381

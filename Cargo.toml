@@ -1,0 +1,14 @@
+[workspace]
+resolver = "2"
+members = ["crates/srim-x87", "crates/srim-io", "crates/srim-sr", "crates/srim-trim", "crates/srim-cli"]
+# The Python bindings need PyO3; the workspace itself has no external crates.
+exclude = ["crates/srim-py"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1

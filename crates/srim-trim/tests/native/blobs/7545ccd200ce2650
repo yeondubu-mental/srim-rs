@@ -1,0 +1,14 @@
+==> TRIM.DAT test file made for work C (not SRIM output)
+=
+==> TRIM.DAT test file made for work C (not SRIM output)
+=
+==> TRIM.DAT test file made for work C (not SRIM output)
+=
+= line 7
+= line 8: kept by TRIM as a title
+     1  14 3.7255030E+03 4.35078E+01 -2.06264E+00 2.66014E+01 -0.6635568 -0.6462868 0.3768365
+     2  14 6.5470923E+02 3.69859E+02 2.62565E+00 4.43647E+00 -0.7295949 -0.4055307 -0.5506688
+000001 14 1000 3 -3 6 1 0 0
+000002 14 0 3 -3 6 1 0 0
+000003 14.0 500.0 9.0 6 -9 0 1 0
+000004 14 1.E3 27 3 3 1 0 0

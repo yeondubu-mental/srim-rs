@@ -1,0 +1,44 @@
+============================================================
+                 Saved DATA File for TRIM                   
+       Changes will Modify Continued TRIM Calculations      
+============================================================
+TRIM  Version  Number  /  Calculation Name 
+"SRIM-2013.00"    "session05"
+ION DATA:At.Numb, Mass(amu), Energy (keV) , Angle to Target
+          5     11.0000  1.0000E-01    00.0
+ION NUMB: Current, Total, AutoSave, Transmitted, Backscattered 
+        8 1000000  2    0    0
+CURRENT ION: Energy(eV),  Depth (X,Y,Z), Trajectory: Cos(X,Y,Z), Sin(X)
+1.96618E-01 1.55786E+01 2.16141E+00 5.99089E-01 0.331863 -0.880149 -0.339418 0.943327
+ION AVGS:  Range,      Straggling,   Vacancies/Ion
+        1.2665E+01   1.1638E+00   0.0000E+00
+ION SUMS:  Range,Straggling,(Vacancies,Replacements,Interstitials)/Ang.
+1.01320E+002  1.29406E+003  1.66875E+004  2.17537E+005  0.00000E+000  0.00000E+000  0.00000E+000  0.00000E+000
+Ion Y-Z Lateral Data :  Range, Straggling, Kurtosis, Radial Dev.
+8.40689E+000  1.07320E+001  1.33061E+001  2.36765E+001
+1.66327E+000  4.39433E-001  1.05086E+000  1.15823E+000  1.35213E+001
+Cascade Type, FileFLAGS: Sputter, Ranges, Backscatter, Transmit, Collisions, Random Seeds(2)
+  8 1 1 1 1 0 0 220939288 813708748
+TGT DATA: ------- Numb.Elements, Numb.Layers -----------------
+                       1           2
+TGT DATA: Atomic Numb, Mass,  Disp., Binding, Surf. Energy(eV)
+ 6            12.0000       28.00         3.00          7.40
+TGT Layers: Name      Width(A),    Depth(A), Density(g/cm3), Stoichiometry (Tgt.Atoms)
+    "front" 2.0000E+01      2.0000E+01    2.2000E+00 1.00000E+00
+    "rear" 1.8000E+02       2.0000E+02    2.2000E+00 1.00000E+00
+Lowest E,  Ed(min)  (eV)
+ 1             28 
+Total Sputtered Atoms and Energy (eV)     (Target Atoms 1 - 1  )
+    0.000E+000 0.000E+000 
+Plot Display Start Depth (A), End Depth(A), Depth Resolution (Ang.)
+ 0             200           2 
+ Special Neutron/Electron event number :
+ 8 
+Plotting Colors from TRIM.CFG
+ 16777215      255           6             16777215      255           16777215      16777215      16777215      255           8388608       65280         16776960 
+ 16777215  4227327  15982183  16744703  16777088  13159423  16760769  8421376  6422724  8388736  4755857  9408399  16777215 
+ 255  837122  16417654  12519886  13814035  9673727  16711680  65280  12615935  16716287  8700353  12566463  255 
+Collision Plots and Plot Positions
+ 0             0             0             0             0             200           0             0             0             162           0             0 
+Animated Collison Plot Position
+ 2865          2935          3005          3075 

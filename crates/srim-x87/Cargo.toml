@@ -1,0 +1,7 @@
+[package]
+name = "srim-x87"
+description = "Bit-exact software x87 (CW=137f) arithmetic for the SRIM-2013 engines"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]

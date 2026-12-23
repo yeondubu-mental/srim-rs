@@ -1,0 +1,16 @@
+---Stopping/Range Input Data (Number-format: Period = Decimal Point)
+---Output File Name
+"Z32_SiO2frac_u1"
+---Ion(Z), Ion Mass(u)
+32   72.610
+---Target Data: (Solid=0,Gas=1), Density(g/cm3), Compound Corr.
+0    2.32    1
+---Number of Target Elements
+ 2 
+---Target Elements: (Z), Target name, Stoich, Target Mass(u)
+14   "Si"   0.333   28.086
+8   "O"   0.667   15.999
+---Output Stopping Units (1-8)
+ 1
+---Ion Energy : E-Min(keV), E-Max(keV)
+ 10    100000

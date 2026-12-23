@@ -1,0 +1,23 @@
+# Rust
+target/
+target-*/
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.pyc
+*.so
+*.pyd
+*.egg-info/
+.pytest_cache/
+dist/
+wheels/
+*.whl
+
+# Systems and editors
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp

@@ -1,0 +1,13 @@
+[package]
+name = "srim-io"
+version = "0.1.0"
+edition = "2021"
+description = "SRIM-2013 input parsers, stock data tables, VB5 number formatting and Restore files"
+publish = false
+
+[features]
+default = ["embedded-data"]
+# Compile the stock Data files into the library (about 0.5 MB).
+embedded-data = []
+
+[dependencies]

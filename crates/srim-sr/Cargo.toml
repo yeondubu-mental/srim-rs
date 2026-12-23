@@ -1,0 +1,9 @@
+[package]
+name = "srim-sr"
+description = "SRIM-2013 electronic stopping, SRModule range tables and SR text output"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+srim-x87 = { path = "../srim-x87" }
+srim-io = { path = "../srim-io" }

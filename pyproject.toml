@@ -1,0 +1,23 @@
+[build-system]
+requires = ["maturin>=1.9,<2"]
+build-backend = "maturin"
+
+[project]
+name = "srim-rs"
+version = "0.1.0"
+description = "SRIM-2013 (TRIM and SR) reimplemented in Rust"
+readme = "README.md"
+requires-python = ">=3.9"
+classifiers = [
+    "Private :: Do Not Upload",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Rust",
+    "Topic :: Scientific/Engineering :: Physics",
+]
+
+[tool.maturin]
+manifest-path = "crates/srim-py/Cargo.toml"
+module-name = "srim_rs"
+include = [{ path = "srim_rs.pyi", format = "sdist" }]
+# The test data are several times larger than the sources.
+exclude = [{ path = "crates/*/tests/**", format = "sdist" }]

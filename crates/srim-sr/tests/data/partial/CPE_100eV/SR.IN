@@ -1,0 +1,16 @@
+---numeric03 SR
+---Output File Name
+"numeric03.txt"
+---Ion
+6 12.0
+---Target
+0 0.93 1
+---Number
+2
+---Elements
+6 "Carbon" 32766 12.011
+1 "Hydrogen" 1 1.008
+---Units
+8
+---Energy
+.0011 .1

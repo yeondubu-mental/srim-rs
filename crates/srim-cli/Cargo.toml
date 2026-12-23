@@ -1,0 +1,14 @@
+[package]
+name = "srim-cli"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "srim"
+path = "src/main.rs"
+
+[dependencies]
+srim-x87 = { path = "../srim-x87" }
+srim-io = { path = "../srim-io" }
+srim-sr = { path = "../srim-sr" }
+srim-trim = { path = "../srim-trim" }
