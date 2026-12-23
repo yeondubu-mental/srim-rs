@@ -1,0 +1,22 @@
+/* Tokens shared by the explorer and the deck. */
+:root{
+  --bg:#f3f5f8; --surface:#fff; --ink:#16202e; --muted:#566273; --line:#c5cfda;
+  --accent:#0b6f6a; --accent-soft:#dff1ef; --warn:#a84a08; --warn-soft:#fbeedd;
+  --term:#16202e; --term-ink:#f3f5f8; --io:#e3f1dc; --dec:#dfe6fa; --sub:#f1e9f8; --doc:#fdf3d3; --new:#3d4fa8; --new-soft:#e6e9f8;
+  --sans:'IBM Plex Sans KR','Apple SD Gothic Neo','Malgun Gothic','Noto Sans KR',system-ui,sans-serif;
+  --mono:'JetBrains Mono','SFMono-Regular',Menlo,Consolas,'D2Coding',monospace;
+  color-scheme:light;
+}
+:root[data-theme="dark"]{
+  --bg:#0f141b; --surface:#1a222d; --ink:#e3e8ee; --muted:#98a5b5; --line:#303c4b;
+  --accent:#49c4bb; --accent-soft:#12302f; --warn:#f0a45e; --warn-soft:#33240f;
+  --term:#e3e8ee; --term-ink:#0f141b; --io:#1d3320; --dec:#1f2a4d; --sub:#2d2340; --doc:#3a3112; --new:#a3b1f5; --new-soft:#20284d;
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+html[lang=ko] .en,html[lang=en] .ko{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--sans);word-break:keep-all;overflow-wrap:break-word}
+sub{font-size:.72em;line-height:0}
+code,.mono{font-family:var(--mono);font-size:.9em}
+math{font-family:'STIX Two Math','Cambria Math','Latin Modern Math','Noto Sans Math',math}
+math[display=block]{display:inline math;margin:0}

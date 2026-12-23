@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="ko" data-theme-default="light" data-title-ko="SRIM 블랙박스 해부 (2026 완전판)" data-title-en="Dissecting the SRIM black box (2026 complete edition)">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SRIM black-box dissection</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%230b6f6a'/%3E%3Cpath d='M3 8h5l4-4M8 8l4 4' stroke='white' stroke-width='1.6' fill='none'/%3E%3C/svg%3E">
+<script src="assets/common.js"></script>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap" media="print" onload="this.media='all'">
+<link rel="stylesheet" href="assets/common.css">
+<link rel="stylesheet" href="assets/deck.css">
+</head>
+<body>
+<div id="deck"></div>
+<div class="bar" id="bar">
+  <a href="index.html" data-keep-lang><span class="ko">흐름도</span><span class="en">Flowchart</span></a>
+  <button id="bprev" aria-label="Previous slide">←</button><span id="count" aria-live="polite"></span><button id="bnext" aria-label="Next slide">→</button>
+  <button id="bgrid"><span class="ko">전체 보기 (G)</span><span class="en">Overview (G)</span></button>
+  <button id="bprint"><span class="ko">인쇄 (P)</span><span class="en">Print (P)</span></button>
+  <button data-lang="ko">KO</button><button data-lang="en">EN</button>
+  <button data-theme-toggle><span class="ko">밝게/어둡게</span><span class="en">Light/dark</span></button>
+</div>
+<div class="progress"><i id="prog"></i></div>
+<script src="assets/data.js"></script>
+<script src="assets/slides.js"></script>
+<script src="assets/deck.js"></script>
+</body>
+</html>

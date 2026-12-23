@@ -9,6 +9,12 @@ The same `TRIM.IN` or `SR.IN` gives the same output files as SRIM-2013, byte for
 inputs listed under [Verification](#verification). A second mode, `--fast`, gives up the exact
 bytes for speed and agrees statistically.
 
+## Documentation & Interactive Dissection (EN / 한국어)
+
+- **Technical Manual (7 chapters)**: [English (`docs/en/`)](docs/en/01-overview.md) · [한국어 (`docs/ko/`)](docs/ko/01-overview.md) · [Index](docs/README.md)
+- **Interactive Flowchart Explorer (KO / EN)**: [`site/index.html`](site/index.html) (9 clickable flowcharts, 115 nodes, Ion 1 172-step trace, live MAGIC calculator, benchmark chart)
+- **Presentation Slide Deck (30 slides, KO / EN)**: [`site/presentation.html`](site/presentation.html) (keyboard navigation, dark/light theme, 16:9 PDF print)
+
 ## Layout
 
 | Crate | Contents |
@@ -92,9 +98,10 @@ Inputs beyond these have not been compared with the original.
 
 | Platform | State |
 |---|---|
-| macOS ARM64 | everything above |
-| macOS x86-64 | workspace tests under Rosetta 2 |
-| Linux and Windows, x86-64 and ARM64 | code checked with clippy only; tests run in CI, which has not run yet |
+| macOS ARM64 | full local suite above (115 ref + 362 native + 250 SR + 5M+ x87 + abi3 wheels) |
+| macOS x86-64 | GitHub Actions CI passed (workspace tests + wheel) & local Rosetta 2 |
+| Linux x86-64 & ARM64 | GitHub Actions CI passed (workspace tests + wheel) |
+| Windows x86-64 & ARM64 | GitHub Actions CI passed (workspace tests + wheel) |
 
 Larger checks:
 

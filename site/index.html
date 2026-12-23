@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="ko" data-title-ko="SRIM-2013 계산 흐름도 (2026 완전판)" data-title-en="SRIM-2013 calculation flowchart (2026 complete edition)">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SRIM-2013 calculation flowchart</title>
+<meta name="description" content="Interactive flowchart of what TRIM.exe and SR.exe of SRIM-2013 compute, in Korean and English.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%230b6f6a'/%3E%3Cpath d='M3 8h5l4-4M8 8l4 4' stroke='white' stroke-width='1.6' fill='none'/%3E%3C/svg%3E">
+<script src="assets/common.js"></script>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap" media="print" onload="this.media='all'">
+<link rel="stylesheet" href="assets/common.css">
+<link rel="stylesheet" href="assets/explorer.css">
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="top">
+      <nav class="links">
+        <a href="presentation.html" data-keep-lang><span class="ko">발표 자료</span><span class="en">Slides</span></a>
+        <a href="../docs/README.md"><span class="ko">문서</span><span class="en">Documentation</span></a>
+      </nav>
+      <div class="switch" role="group" aria-label="Language"><button data-lang="ko">KO</button><button data-lang="en">EN</button></div>
+      <button class="theme" data-theme-toggle><span class="ko">밝게/어둡게</span><span class="en">Light/dark</span></button>
+    </div>
+    <h1><span class="ko">SRIM-2013 계산 흐름도</span><span class="en">SRIM-2013 calculation flowchart</span></h1>
+    <p><span class="ko">TRIM.exe와 SR.exe가 실제로 계산하는 순서다. 상자를 누르면 식, 코드 주소, Ar 100 keV → Si 예시 값이 나온다. 아래 막대로 이온 1의 충돌 172번을 하나씩 넘기면 지나간 길이 표시된다.</span><span class="en">The order in which TRIM.exe and SR.exe really compute. Select a box to see its equations, code address and values for Ar 100 keV → Si. The slider below steps through the 172 collisions of ion 1 and marks the path taken.</span></p>
+    <div class="legend" id="legend"></div>
+    <div class="errs" id="errs"></div>
+  </header>
+  <div class="dock">
+    <nav class="nav" id="nav"></nav>
+    <div class="ex">
+      <b><span class="ko">이온 1의 충돌</span><span class="en">Ion 1, collision</span></b>
+      <button id="prev" aria-label="Previous collision">−</button>
+      <input type="range" id="step" min="1" max="172" value="1" aria-label="Collision of ion 1">
+      <button id="next" aria-label="Next collision">+</button>
+      <button id="big"><span class="ko">가장 큰 충돌</span><span class="en">Largest collision</span></button>
+      <span class="stat" id="stat" aria-live="polite"></span>
+    </div>
+  </div>
+  <div class="cols">
+    <main id="main"></main>
+    <aside class="panel" id="panel" aria-live="polite">
+      <div class="phead"><div id="ptitle"></div><button id="pclose" aria-label="Close">×</button></div>
+      <div id="pbody"></div>
+    </aside>
+  </div>
+</div>
+<script src="assets/data.js"></script>
+<script src="assets/charts.js"></script>
+<script src="assets/explorer.js"></script>
+</body>
+</html>
