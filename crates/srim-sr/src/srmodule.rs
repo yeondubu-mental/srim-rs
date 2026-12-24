@@ -4,7 +4,7 @@
 //! operation that stores them; `raw` operations store after every step.
 
 use crate::error::{Result, SrError};
-use crate::stopping::{phase_scale, single, stop_core, Coefficients};
+use crate::stopping::{mean_mass, phase_scale, single, stop_core, Coefficients};
 use srim_io::tables::{SnucRecord, SnucTable};
 use srim_io::trimin::SrInput;
 use srim_io::vbfmt::vb_format;
@@ -129,9 +129,13 @@ pub struct TransportPair {
 impl TransportPair {
     /// `density` is the atom density in the original's `.6023 * rho / mass` form.
     pub fn new(z1: usize, m1: f64, z2: usize, m2: f64, density: f64) -> Result<Self> {
+        Self::from_ratio(z1, z2, store(div(m2, m1))?, density)
+    }
+
+    fn from_ratio(z1: usize, z2: usize, q: f64, density: f64) -> Result<Self> {
         let a = div(0.4685, add(power(z1 as f64, 0.23)?, power(z2 as f64, 0.23)?));
-        let q = store(div(m2, m1))?;
-        let gamma = (4.0 * q) / ((1.0 + q) * (1.0 + q));
+        // 0x425446: the argument of __vbaPowerR8 is stored before the call.
+        let gamma = div(mul(4.0, q), power(add(1.0, q), 2.0)?);
         let one_plus_q = r8((F80::ONE + x(q)) * x(z1 as f64))?;
         let epsilon_per_ev = store(div(mul(a, q), mul(mul(one_plus_q, z2 as f64), 14.4)))?;
         let prefactor = r8(x(3.1415926) * x(a) * x(a) * x(gamma) * x(density) / x(epsilon_per_ev))?;
@@ -264,11 +268,20 @@ impl RangeMoments {
     /// A loop row limits a negative lateral moment only together with a negative
     /// longitudinal one; otherwise `Sqr` raises error 5. The last row limits both.
     pub fn lengths(&self, terminal: bool) -> Result<[f64; 3]> {
+        self.row_lengths(terminal, None)
+    }
+
+    /// SRModule prints the header with its first row and executes `On Error Resume
+    /// Next` there (0x40ac70). In later rows the failed `Sqr` therefore leaves the
+    /// lateral straggling of the `previous` row in place.
+    fn row_lengths(&self, terminal: bool, previous: Option<f64>) -> Result<[f64; 3]> {
         let variance = self.variance()?;
-        if self.lateral < 0.0 && variance >= 0.0 && !terminal {
-            return Err(SrError::InvalidProcedureCall(5));
-        }
-        Ok([self.projected_range, sqrt(variance.max(0.0)), sqrt(self.lateral.max(0.0) / 2.0)])
+        let lateral = if self.lateral < 0.0 && variance >= 0.0 && !terminal {
+            previous.ok_or(SrError::InvalidProcedureCall(5))?
+        } else {
+            sqrt(self.lateral.max(0.0) / 2.0)
+        };
+        Ok([self.projected_range, sqrt(variance.max(0.0)), lateral])
     }
 }
 
@@ -445,10 +458,14 @@ fn setup(si: &SrInput, gui: bool) -> Result<SrTable> {
         .map(|e| Ok(SrTarget { z: atomic_number(e.z)?, mass: e.mass.as_f64(), stoich: e.stoich }))
         .collect::<Result<Vec<_>>>()?;
     let (weights, singles) = if gui { (gui_fractions(&targets)?, true) } else { fractions(&targets)? };
-    let mean_mass = if gui {
-        targets.iter().zip(&weights).try_fold(0.0, |m, (t, w)| single(m + single(t.mass * w)?))?
+    let (mean_mass, single_mass) = if gui {
+        (targets.iter().zip(&weights).try_fold(0.0, |m, (t, w)| single(m + single(t.mass * w)?))?, true)
+    } else if singles {
+        // Integer masses times Single fractions add up to a Single.
+        let masses: Vec<VbNum> = input.elements.iter().map(|e| e.mass).collect();
+        mean_mass(&weights.iter().map(|&w| w as f32).collect::<Vec<_>>(), &masses)?
     } else {
-        weighted_sum(targets.iter().map(|t| t.mass), &weights)
+        (weighted_sum(targets.iter().map(|t| t.mass), &weights), false)
     };
     let mean_z = targets.iter().zip(&weights).try_fold(0.0, |sum, (t, &w)| {
         let z = t.z as f64;
@@ -462,12 +479,14 @@ fn setup(si: &SrInput, gui: bool) -> Result<SrTable> {
     // L.S.S. reduced units. Integer mass times a Single stays a Single.
     let (z1, m1) = (atomic_number(input.ion_z)? as f64, input.ion_mass.as_f64());
     let root = power(add(power(z1, 0.6667)?, power(mean_z, 0.6667)?), 0.5)?;
-    let numerator = mul(mul(root, add(m1, mean_mass)), 0.1);
+    let integer_ion = matches!(input.ion_mass.vartype(), 2);
+    let mass_sum = if single_mass && integer_ion { single(m1 + mean_mass)? } else { add(m1, mean_mass) };
+    let numerator = mul(mul(root, mass_sum), 0.1);
     let charge_mass = if gui {
         single(single(m1 * z1)? * mean_z)?
     } else {
         let zz = if singles { single(mean_z * z1)? } else { mul(mean_z, z1) };
-        if singles && matches!(input.ion_mass, VbNum::Int(_)) { single(m1 * zz)? } else { mul(m1, zz) }
+        if singles && integer_ion { single(m1 * zz)? } else { mul(m1, zz) }
     };
     let per_micron = mul(1e-23, atom_density);
     let unit_factors = [
@@ -552,7 +571,7 @@ impl Support {
         }
         let (x0, x1) = (self.energy[upper - 1], self.energy[upper]);
         let (y0, y1) = (values[upper - 1], values[upper]);
-        let fraction = div(sub(energy / 1000.0, x0), sub(x1, x0));
+        let fraction = div(sub(div(energy, 1000.0), x0), sub(x1, x0));
         Ok(add(y0, mul(fraction, sub(y1, y0))))
     }
 }
@@ -576,14 +595,23 @@ struct Integrator {
 impl Integrator {
     /// The state at 1.1 eV before the first step, with `Se` and `Sn` there.
     fn new(table: &SrTable, electronic: f64) -> Result<(Self, f64)> {
-        let density = 0.6023 * table.input.density.as_f64() / table.mean_mass;
-        let (z1, m1) = (table.ion_z(), table.input.ion_mass.as_f64());
+        // 0x424f1f: fmul, R8 store, then VarDiv.
+        let density = div(mul(0.6023, table.input.density.as_f64()), table.mean_mass);
+        let (z1, m1) = (table.ion_z(), table.input.ion_mass);
         let components = table
             .targets
             .iter()
             .zip(&table.fractions)
-            .map(|(t, &weight)| {
-                let pair = TransportPair::new(z1, m1, t.z, t.mass, density)?;
+            .zip(&table.input.elements)
+            .map(|((t, &weight), input)| {
+                // 0x425103: VarDiv precedes R8Var. Two VB Integers produce
+                // a Single ratio, even when the fractions are Doubles.
+                let q = if m1.vartype() == 2 && input.mass.vartype() == 2 {
+                    single(t.mass / m1.as_f64())?
+                } else {
+                    store(div(t.mass, m1.as_f64()))?
+                };
+                let pair = TransportPair::from_ratio(z1, t.z, q, density)?;
                 let lateral_weight = mul(power(sub(1.0, pair.q), 2.0)?, weight);
                 Ok(Component { pair, weight, q_weight: mul(pair.q, weight), lateral_weight })
             })
@@ -625,6 +653,11 @@ impl Integrator {
     }
 }
 
+/// Lateral straggling of the last row.
+fn last_lateral(table: &SrTable) -> Option<f64> {
+    table.rows.last().map(|row| row.lengths[2])
+}
+
 /// Table mode: stopping, ranges and straggling between E-Min and E-Max.
 ///
 /// `gui` selects the Single arithmetic of SR.exe's own report.
@@ -654,8 +687,8 @@ pub fn calculate_table(k: &Coefficients, si: &SrInput, gui: bool) -> std::result
 /// Fill the rows. Returns the integrator when rounding left the last energy
 /// below E-Max, where the original does not stop.
 fn integrate(table: &mut SrTable, support: &Support, emin: f64, emax: f64, gui: bool) -> Result<Option<Integrator>> {
-    let first_printed = emin * 1000.0 - 0.2;
-    let maximum = emax * 1000.0;
+    let first_printed = sub(mul(emin, 1000.0), 0.2);
+    let maximum = mul(emax, 1000.0);
     let entry_kev = div(ENTRY_ENERGY, 1000.0);
     let entry = support.energy.partition_point(|&e| e <= entry_kev);
     let lone = !gui && table.targets.len() == 1 && table.targets[0].stoich.as_f64() == 1.0;
@@ -695,11 +728,12 @@ fn integrate(table: &mut SrTable, support: &Support, emin: f64, emax: f64, gui: 
             }
             let boundary = candidate.min(maximum);
             // The width comes from the exact boundaries, not from the accumulated energy.
-            let interval = (boundary - previous) / STEPS_PER_INTERVAL as f64;
+            let interval = div(sub(boundary, previous), STEPS_PER_INTERVAL as f64);
             let mut nuclear = 0.0;
             for _ in 0..STEPS_PER_INTERVAL {
-                state.energy += interval;
-                cursor = support.upper(state.energy / 1000.0, cursor);
+                // 0x4279be: each of the 50 additions ends in an R8 store.
+                state.energy = add(state.energy, interval);
+                cursor = support.upper(div(state.energy, 1000.0), cursor);
                 let electronic = support.interpolate(steps, state.energy, cursor)?;
                 nuclear = state.step(interval, electronic)?;
             }
@@ -708,9 +742,11 @@ fn integrate(table: &mut SrTable, support: &Support, emin: f64, emax: f64, gui: 
             clamp(&mut state.moments, state.energy, terminal)?;
             if state.energy >= first_printed && failure.is_none() {
                 let electronic = support.interpolate(&support.value, state.energy, cursor)?;
-                match state.moments.lengths(terminal) {
+                // SR.exe has no error handler in its calculation.
+                let previous = last_lateral(table).filter(|_| !gui);
+                match state.moments.row_lengths(terminal, previous) {
                     Ok(lengths) => table.rows.push(SrRow {
-                        energy: (state.energy / 1000.0).into(),
+                        energy: div(state.energy, 1000.0).into(),
                         electronic,
                         nuclear,
                         lengths,
@@ -733,10 +769,10 @@ fn integrate(table: &mut SrTable, support: &Support, emin: f64, emax: f64, gui: 
 /// The original compares the accumulated energy with E-Max. After a miss it keeps
 /// taking boundaries above E-Max, so every width is zero or negative.
 fn continue_backwards(table: &mut SrTable, support: &Support, mut state: Integrator, emin: f64, emax: f64) -> SrError {
-    let maximum = emax * 1000.0;
-    let first_printed = emin * 1000.0 - 0.2;
+    let maximum = mul(emax, 1000.0);
+    let first_printed = sub(mul(emin, 1000.0), 0.2);
     // The support cursor only moves upwards.
-    let upper = support.upper(state.energy / 1000.0, 0).clamp(1, support.energy.len() - 1);
+    let upper = support.upper(div(state.energy, 1000.0), 0).clamp(1, support.energy.len() - 1);
     let mut scale = 1.0;
     let mut run = || -> Result<()> {
         loop {
@@ -745,10 +781,10 @@ fn continue_backwards(table: &mut SrTable, support: &Support, mut state: Integra
                 if boundary < maximum {
                     continue;
                 }
-                let interval = (maximum - boundary) / STEPS_PER_INTERVAL as f64;
+                let interval = div(sub(maximum, boundary), STEPS_PER_INTERVAL as f64);
                 let (mut electronic, mut nuclear) = (0.0, 0.0);
                 for _ in 0..STEPS_PER_INTERVAL {
-                    state.energy += interval;
+                    state.energy = add(state.energy, interval);
                     if state.energy <= 0.0 {
                         return Err(SrError::NonTermination);
                     }
@@ -756,9 +792,9 @@ fn continue_backwards(table: &mut SrTable, support: &Support, mut state: Integra
                     nuclear = state.step(interval, electronic)?;
                 }
                 if state.energy >= first_printed {
-                    let lengths = state.moments.lengths(false)?;
+                    let lengths = state.moments.row_lengths(false, last_lateral(table))?;
                     table.rows.push(SrRow {
-                        energy: (state.energy / 1000.0).into(),
+                        energy: div(state.energy, 1000.0).into(),
                         electronic,
                         nuclear,
                         lengths,

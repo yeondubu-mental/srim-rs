@@ -1,0 +1,34 @@
+==> SRIM-2013.00 This file controls TRIM Calculations.
+Ion: Z1 ,  M1,  Energy (keV), Angle,Number,Bragg Corr,AutoSave Number.
+ 84  210  0.56  0  4  1  32000
+Cascades(1=No;2=Full;3=Sputt;4-5=Ions;6-7=Neutrons), Random Number Seed, Reminders
+ 7  20804  0
+Diskfiles (0=no,1=yes): Ranges, Backscatt, Transmit, Sputtered, Collisions(1=Ion;2=Ion+Recoils), Special EXYZ.txt file
+ 0  1  1  0  1  14
+Target material : Number of Elements & Layers
+"Fuzz 6038"  5  3
+PlotType (0-5); Plot Depths: Xmin, Xmax(Ang.) [=0 0 for Viewing Full Target]
+ 5 0 0
+Target Elements:    Z   Mass(amu)
+Atom 1 = C =      6  12.011
+Atom 2 = Cu =      29  64.43
+Atom 3 = Lu =      71  174.97
+Atom 4 = Rb =      37  85.47
+Atom 5 = Bi =      83  208.98
+Layer   Layer Name /               Width Density    C(6)  Cu(29)  Lu(71)  Rb(37)  Bi(83)
+Numb.   Description                (Ang) (g/cm3)    Stoich  Stoich  Stoich  Stoich  Stoich
+ 1      "Layer 1"           5  5.83209  0.857138  0  0.7  .3  .253
+ 2      "Layer 2"           79050  .000221  0  0.313014  0  0  .847
+ 3      "Layer 3"           65279  .000278828  0  0  1  0  0
+0  Target layer phases (0=Solid, 1=Gas)
+0 1 1 
+Target Compound Corrections (Bragg)
+ 1  1  1
+Individual target atom displacement energies (eV)
+ 72  78  72.92  19  29
+Individual target atom lattice binding energies (eV)
+ 5  2.39  4.18  5  7.78
+Individual target atom surface binding energies (eV)
+ 4.34  6.24  6.04  7.22  2.39
+Stopping Power Version (1=2011, 0=2011)
+ 0 

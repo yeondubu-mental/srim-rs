@@ -1,8 +1,8 @@
 //! `TRIM.IN`, `SR.IN`, `TRIM.cfg` and `TRIM.DAT`.
 
-use crate::num::{number_prefix, parse_f64, parse_vb_number, VbNum};
+use crate::num::{number_prefix, parse_f64, VbNum};
 use crate::reader::VbReader;
-use crate::text::{byte_lines, is_space, latin1_decode, latin1_encode, lstrip, split, splitlines, strip, universal_newlines};
+use crate::text::{byte_lines, is_space, latin1_decode, latin1_encode, split, splitlines, strip, universal_newlines};
 use crate::vbfmt::{lset, vb_str};
 use crate::{Error, Result};
 use std::path::Path;
@@ -25,6 +25,8 @@ pub struct TrimLayer {
     pub name: String,
     /// Width in Angstrom.
     pub width: VbNum,
+    /// Depth of the bottom, if TDATA.sav gave it. Otherwise the widths are added.
+    pub bottom: Option<VbNum>,
     /// g/cm3; a Single when read from TRIM.IN.
     pub density: VbNum,
     /// One entry per target element; Singles when read from TRIM.IN.
@@ -46,6 +48,7 @@ pub struct TrimInput {
     pub angle: VbNum,
     pub number_ions: VbNum,
     pub bragg_ion: VbNum,
+    /// Ions between two saves; TRIM replaces 0 (see `autosave_interval`).
     pub autosave: i32,
     pub cascade: i32,
     pub seed1: i32,
@@ -69,43 +72,49 @@ pub struct TrimInput {
     pub stopping_version: i32,
 }
 
-/// `Atom n = Sym = Z mass`; symbol, Z and mass text.
-fn atom_line(line: &str) -> Option<(&str, &str, &str)> {
-    let digits = |s: &str| s.len() - s.trim_start_matches(|c: char| c.is_ascii_digit()).len();
-    let rest = lstrip(line).strip_prefix("Atom")?;
-    let after = lstrip(rest);
-    let n = digits(after);
-    if after.len() == rest.len() || n == 0 {
-        return None;
-    }
-    let rest = lstrip(lstrip(&after[n..]).strip_prefix('=')?);
-    let run = rest.find(is_space).unwrap_or(rest.len());
-    // The symbol takes as many characters as still leave a following '='.
-    let ends = rest[..run].char_indices().map(|(i, _)| i).chain([run]);
-    for end in ends.collect::<Vec<_>>().into_iter().rev() {
-        let Some(tail) = lstrip(&rest[end..]).strip_prefix('=') else { continue };
-        let number = |s: &str| s.len() - s.trim_start_matches(|c: char| c.is_ascii_digit() || "-+.eE".contains(c)).len();
-        let tail = lstrip(tail);
-        let z = number(tail);
-        let mass = lstrip(&tail[z..]);
-        let m = number(mass);
-        if z > 0 && m > 0 && mass.len() < tail.len() - z {
-            return Some((&rest[..end], &tail[..z], &mass[..m]));
-        }
-    }
-    None
+const INVALID_CALL: Error = Error::Runtime(5, "Invalid procedure call or argument");
+const TYPE_MISMATCH: Error = Error::Runtime(13, "Type mismatch");
+
+fn variant_number(r: &mut VbReader) -> Result<VbNum> {
+    r.num().map_err(|e| match e {
+        Error::Format(_) => TYPE_MISMATCH,
+        _ => e,
+    })
 }
 
-fn element(line: &str) -> Result<TrimElement> {
-    let (symbol, z, mass) = match atom_line(line) {
-        Some(found) => found,
-        None => match split(line)[..] {
-            [_, _, _, symbol, _, z, mass, ..] => (symbol, z, mass),
-            _ => return Err(Error::format(format!("malformed target element line: {line:?}"))),
-        },
+/// `Atom n = Sym =      Z  mass`. `Input$(15)` drops a fixed 15 characters
+/// (0x43af37), so a shorter label costs leading digits of Z: `Atom 1 = Si = 14 28.086`
+/// is Z = 4. Then `Input #` reads the two numbers; the symbol itself is never used.
+fn element(r: &mut VbReader) -> Result<(TrimElement, bool)> {
+    let label: String = r.rest().iter().take(15).collect();
+    r.advance(label.chars().count());
+    let symbol = label.split('=').nth(1).unwrap_or_default().trim().to_owned();
+    // The first destination is an Integer, the second a Variant. An empty
+    // Integer at the line break consumes that delimiter and reads as zero.
+    // The next token then supplies the mass, leaving the real mass unread.
+    let line = r.rest().split(|&c| c == '\n').next().unwrap_or_default();
+    let end = r.position() + line.len();
+    let z = if line.iter().all(|c| matches!(c, ' ' | '\t')) {
+        r.line();
+        0
+    } else {
+        let z = numeric_field(r)?;
+        if r.position() > end {
+            return Err(INVALID_CALL);
+        }
+        z.trunc_i32()?
     };
-    let z = parse_f64(z).ok_or_else(|| Error::format(format!("invalid atomic number: {z:?}")))?;
-    Ok(TrimElement { symbol: symbol.to_owned(), z: VbNum::Double(z).trunc_i32()?, mass: parse_vb_number(mass)? })
+    let start = r.position();
+    let mass = variant_number(r)?;
+    Ok((TrimElement { symbol, z, mass }, start > end || r.position() <= end))
+}
+
+/// `Input #` into a numeric variable reads a nonnumeric field as zero.
+fn numeric_field(r: &mut VbReader) -> Result<VbNum> {
+    match r.num() {
+        Err(Error::Format(_)) if !r.at_end() => Ok(VbNum::Int(0)),
+        n => n,
+    }
 }
 
 fn count(n: i32) -> usize {
@@ -128,18 +137,18 @@ impl TrimInput {
         let angle = r.num()?;
         let number_ions = r.num()?;
         let bragg_ion = r.num()?;
-        let autosave = r.int()?;
+        let autosave = r.num()?.to_long()?;
         r.line();
         let cascade = r.int()?;
         let seed1 = r.int()?;
         let seed2 = r.int()?;
         r.line();
-        let file_ranges = r.int()?;
-        let file_backscatt = r.int()?;
-        let file_transmit = r.int()?;
-        let file_sputtered = r.int()?;
-        let file_collisions = r.int()?;
-        let file_exyz = r.num()?;
+        let file_ranges = variant_number(&mut r)?.trunc_i32()?;
+        let file_backscatt = variant_number(&mut r)?.trunc_i32()?;
+        let file_transmit = variant_number(&mut r)?.trunc_i32()?;
+        let file_sputtered = variant_number(&mut r)?.trunc_i32()?;
+        let file_collisions = variant_number(&mut r)?.trunc_i32()?;
+        let file_exyz = variant_number(&mut r)?;
         r.line();
         let target_name = r.string()?;
         let nel = count(r.int()?);
@@ -149,36 +158,58 @@ impl TrimInput {
         let xmin = r.num()?;
         let xmax = r.num()?;
         r.line();
-        let elements = (0..nel).map(|_| element(&r.line())).collect::<Result<Vec<_>>>()?;
+        let mut elements = Vec::new();
+        let mut shifted = false;
+        for _ in 0..nel {
+            if shifted {
+                return Err(INVALID_CALL);
+            }
+            let (atom, extra) = element(&mut r)?;
+            elements.push(atom);
+            shifted = extra;
+        }
+        // At 0x43afea a surplus field consumes the first of the two Line
+        // Input calls. The second heading is now read as layer data. Track
+        // the cursor through the numeric fields and the String layer name:
+        // a displaced header can still reach a Variant energy (error 13).
         r.line();
         r.line();
+        let numeric = |r: &mut VbReader| if shifted { numeric_field(r) } else { r.num() };
+        let layer_single = |r: &mut VbReader| -> Result<VbNum> { Ok(VbNum::Single(numeric(r)?.to_single()?)) };
         let mut layers = Vec::new();
         for _ in 0..nlay {
-            r.num()?; // layer number
+            numeric(&mut r)?; // layer number
             layers.push(TrimLayer {
-                name: r.token()?,
-                width: r.num()?,
-                density: single(&mut r)?,
-                stoich: (0..nel).map(|_| single(&mut r)).collect::<Result<_>>()?,
+                name: if shifted { r.string()? } else { r.token()? },
+                width: variant_number(&mut r)?,
+                bottom: None,
+                density: layer_single(&mut r)?,
+                stoich: (0..nel).map(|_| layer_single(&mut r)).collect::<Result<_>>()?,
                 phase: 0,
                 bragg: VbNum::Double(1.0),
             });
         }
-        r.line();
-        for layer in &mut layers {
-            layer.phase = r.int()?;
+        if shifted && layers.first().is_some_and(|l| l.stoich.iter().all(|s| s.as_f64() == 0.0)) {
+            return Err(Error::Runtime(6, "Overflow"));
         }
         r.line();
         for layer in &mut layers {
-            layer.bragg = r.num()?;
+            layer.phase = numeric(&mut r)?.trunc_i32()?;
+        }
+        r.line();
+        for layer in &mut layers {
+            layer.bragg = variant_number(&mut r)?;
         }
         let mut energies = || -> Result<Vec<VbNum>> {
             r.line();
-            (0..nel).map(|_| r.num()).collect()
+            (0..nel).map(|_| variant_number(&mut r)).collect()
         };
         let ed = energies()?;
         let lattice = energies()?;
         let surface = energies()?;
+        if elements.iter().any(|e| e.z == 0) || (shifted && layers.iter().any(|l| l.density.as_f64() == 0.0)) {
+            return Err(INVALID_CALL);
+        }
         r.line();
         // Files without the last record use stopping version 0.
         let stopping_version = match r.num() {
@@ -191,6 +222,12 @@ impl TrimInput {
             file_ranges, file_backscatt, file_transmit, file_sputtered, file_collisions, file_exyz, target_name,
             plot_type, xmin, xmax, elements, layers, ed, lattice, surface, stopping_version,
         })
+    }
+
+    /// Ions between two saves of `SRIM Restore`: 0 becomes 999999 (0x43ac43),
+    /// and values above 32000 become 32000 (0x44fd81). Negative ones stay.
+    pub fn autosave_interval(&self) -> i32 {
+        if self.autosave == 0 { 32000 } else { self.autosave.min(32000) }
     }
 
     /// Normalized TRIM.IN text with CRLF line endings.
@@ -482,7 +519,6 @@ pub fn build_trim_cfg(recoil_limit: i32, base: &[u8]) -> Result<Vec<u8>> {
 // --------------------------------------------------------------- TRIM.DAT
 
 const END_OF_FILE: Error = Error::Runtime(62, "Input past end of file");
-const TYPE_MISMATCH: Error = Error::Runtime(13, "Type mismatch");
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DatValue {

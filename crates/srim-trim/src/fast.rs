@@ -675,11 +675,10 @@ impl Worker<'_> {
                 x - s.bottom[ly - 1]
             };
             let distance = distance.max(l.spacing);
-            let mut shrunk = false;
             while length * slant > distance {
-                shrunk = true;
                 length *= self.rng.draw_fast();
                 let depth = length * slant;
+                end = depth;
                 if m.width > 3.0 * l.spacing {
                     if depth < m.width && x > 10.0 * l.spacing {
                         length = m.width.min(distance / slant.max(0.01));
@@ -691,9 +690,6 @@ impl Worker<'_> {
                 }
             }
             self.edge = 2;
-            if shrunk {
-                end = length * slant;
-            }
         }
         for near in [end < m.xmin || end > m.xmax, x < p_max && cx < 0.0] {
             if !near {
@@ -821,8 +817,8 @@ impl Worker<'_> {
 }
 
 fn particle(e: f64, at: [f64; 3], dir: [f64; 4]) -> Particle {
-    let [x, y, z] = at.map(Num::F64);
-    Particle { e: Num::F64(e), x, y, z, cosines: [dir[0], dir[1], dir[2]] }
+    let [x, y, z] = at.map(Num::R8);
+    Particle { e: Num::R8(e), x, y, z, cosines: [dir[0], dir[1], dir[2]] }
 }
 
 /// Ions `first..=last` of block `k`.
@@ -933,7 +929,7 @@ pub fn run_fast(trim_in: impl AsRef<Path>, output_dir: impl AsRef<Path>, options
     events.out.finish()?;
     result?;
     totals.store(&mut events, model.inverse);
-    let state = distributions(&input, &events, ions, Num::F64(totals.last_energy), None)?;
+    let state = distributions(&input, &events, ions, Num::R8(totals.last_energy), None)?;
     state.write_all(output_dir)?;
     if options.write_3d {
         output3d::write(&state, output_dir)?;

@@ -511,7 +511,7 @@ impl TdataState {
             }
             o.push(print_zones(&[format!("    \"{}\" {}", l.name, vb_format(l.width, "0.0000E+00")?), second]));
         }
-        o.push("Lowest E,  Ed(min)  (eV)".into());
+        o.push(ENERGIES_HEADING.into());
         o.push(print_zones(&[print(self.lowest_energy), print(self.ed_min)]));
         o.push(format!("Total Sputtered Atoms and Energy (eV)     (Target Atoms 1 - {}  )", self.elements.len()));
         let mut sputter = String::new();
@@ -534,6 +534,8 @@ impl TdataState {
     }
 }
 
+const ENERGIES_HEADING: &str = "Lowest E,  Ed(min)  (eV)";
+
 /// An `Input #` item that may be left as text.
 #[derive(Debug, Clone, PartialEq)]
 pub enum InputItem {
@@ -555,6 +557,9 @@ pub struct Tdata {
     pub sums: Vec<VbNum>,
     pub lateral: Vec<VbNum>,
     pub previous_x: Option<VbNum>,
+    /// Read separately from the rounded per-element entries (0x4613d6).
+    pub lowest_energy: VbNum,
+    pub ed_min: VbNum,
     pub seeds: (i32, i32),
     /// Sputter, ranges, backscatter, transmit, collisions.
     pub file_flags: [i32; 5],
@@ -613,6 +618,8 @@ impl Tdata {
             None => None,
         };
         let colors = position(COLORS_HEADING).ok_or_else(|| bad("plot colors are missing"))?;
+        let energies = position(ENERGIES_HEADING).and_then(|i| lines.get(i + 1)).ok_or_else(|| bad("energy limits are missing"))?;
+        let [lowest_energy, ed_min] = numbers(energies)?[..] else { return Err(bad("malformed energy limits")) };
         let mut ui_tail = lines[colors..lines.len().min(colors + 8)].to_vec();
         ui_tail.push(String::new());
         Ok(Tdata {
@@ -620,6 +627,8 @@ impl Tdata {
             sums: numbers(&lines[15])?,
             lateral: numbers(&lines[17])?,
             previous_x: numbers(&lines[18])?.get(4).copied(),
+            lowest_energy,
+            ed_min,
             seeds: (flags[flags.len() - 2], flags[flags.len() - 1]),
             file_flags: flags[1..6].try_into().unwrap(),
             sputter: numbers(sputter)?,
@@ -667,9 +676,10 @@ impl Tdata {
                 .rfind(|i| body[i + 1..].starts_with(is_space))
                 .ok_or_else(malformed)?;
             let values = numbers(&body[end + 1..])?;
-            let [width, _, density, ref stoich @ ..] = values[..] else { return Err(malformed()) };
+            let [width, bottom, density, ref stoich @ ..] = values[..] else { return Err(malformed()) };
             layer.name = body[..end].to_owned();
             layer.width = width;
+            layer.bottom = Some(bottom); // 0x461286: not the sum of the rounded widths
             layer.density = density;
             layer.stoich = stoich.to_vec();
         }

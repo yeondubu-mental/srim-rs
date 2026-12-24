@@ -261,6 +261,9 @@ fn single_fields_are_singles() {
     assert_eq!(t.elements[0].mass, VbNum::Double(26.982));
 }
 
+/// The expected values come from the Python port, except in seven files with a damaged
+/// `Atom` line. There they follow the fixed 15 characters TRIM.exe skips; the original
+/// itself was run on these files.
 #[test]
 fn mutated_inputs() {
     let mut t = Count::default();

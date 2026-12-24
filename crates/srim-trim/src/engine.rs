@@ -3,7 +3,7 @@
 
 use crate::dat::{Field, Row};
 use crate::error::{Result, INVALID_NULL, SUBSCRIPT, TYPE_MISMATCH};
-use crate::num::Num;
+use crate::num::{to_single, Num};
 use crate::output::Particle;
 use crate::rng::Rng;
 use crate::setup::{Mode, Setup, PI, STOP_ENERGY};
@@ -48,6 +48,8 @@ pub struct Engine<'a> {
     recoil_energy: Option<Num>,
     exyz_interval: f64,
     previous_x: Option<Num>,
+    /// Layer in which the last ion ended.
+    last_layer: Option<usize>,
     pub last: Option<Final>,
 }
 
@@ -58,6 +60,8 @@ pub struct Start {
     pub first_eof: bool,
     /// sin x of the saved ion that a resumed run repeats at the end of the file.
     pub replay_sine: Option<f64>,
+    /// A rejected last row ([`crate::dat::Selection::rejected_last`]).
+    pub rejected: bool,
 }
 
 /// Position and direction of the running ion.
@@ -87,6 +91,7 @@ impl<'a> Engine<'a> {
             recoil_energy: None,
             exyz_interval,
             previous_x: None,
+            last_layer: None,
             last: None,
         })
     }
@@ -114,6 +119,7 @@ impl<'a> Engine<'a> {
             p758: l.limit,
             random: self.rng.draw(),
             mass_is_single: species == 1,
+            energy_is_single: species > 1,
             relativistic_no_sqrt: true,
         })?)
     }
@@ -124,7 +130,7 @@ impl<'a> Engine<'a> {
         let mut r = self.rng.draw();
         let c = &self.setup.fractions[layer];
         for (j, c) in c.iter().enumerate().skip(2) {
-            r -= c;
+            r = sub(r, *c);
             if r < 0.0 {
                 return j;
             }
@@ -176,9 +182,9 @@ impl<'a> Engine<'a> {
         let (mut counted, mut popped) = (false, false);
         self.events.set_cascade_line();
         // A Null energy keeps the energy a former cascade left in the entry.
-        if t > setup.ed[species].v() {
+        if transfer > setup.ed[species] {
             counted = true;
-            let e = t - setup.lattice[species].v();
+            let e = sub(t, setup.lattice[species].v());
             first.energy = if e > 0.0 { e as f32 } else { 0.0 };
             self.events.first_vacancy(species, first.at[0], x_text);
             if self.events.collisions == 2 {
@@ -193,13 +199,15 @@ impl<'a> Engine<'a> {
             let sp = slot.species as usize;
             let step = setup.layers[slot.layer as usize].spacing;
             for k in 0..3 {
-                slot.at[k] = (f64::from(slot.at[k]) + step * f64::from(slot.direction[k])) as f32;
+                // 0x435dce: VarMul and VarAdd each store before the R4 conversion.
+                slot.at[k] = add(f64::from(slot.at[k]), mul(step, f64::from(slot.direction[k]))) as f32;
             }
             let x = f64::from(slot.at[0]);
-            let mut left = x > setup.total;
+            let layer = setup.recoil_layer(slot.at[0]);
+            let mut left = layer.is_none();
             if x < 0.0 {
                 let c = f64::from(slot.direction[0]);
-                let normal = c * c * f64::from(slot.energy);
+                let normal = mul(c * c, f64::from(slot.energy));
                 self.events.surface_recoil(slot, normal, popped)?;
                 if normal < setup.surface[sp].v() {
                     slot.direction[0] = -slot.direction[0];
@@ -209,17 +217,16 @@ impl<'a> Engine<'a> {
                     left = true;
                 }
             }
-            if !left {
+            if let (Some(layer), false) = (layer, left) {
                 let slot = self.stack[s];
                 let depth = f64::from(slot.at[0]);
-                let layer = setup.layer_of(depth);
                 // The 0.001 eV floor is written back into the Single energy.
                 let energy = if slot.energy < 0.001 { 0.001f32 } else { slot.energy };
                 self.stack[s].energy = energy;
                 let e = f64::from(energy);
                 let loss = self.loss(sp, layer, step, e)?;
-                let de = if loss.energy_loss > e { e } else { loss.energy_loss };
-                self.events.recoil_loss(slot.at[0], if loss.capped { Num::F32(de as f32) } else { Num::F64(de) });
+                let de = loss.energy_loss;
+                self.events.recoil_loss(slot.at[0], if loss.capped { Num::F32(de as f32) } else { Num::R8(de) });
                 if e < STOP_ENERGY {
                     self.stop(position, s, &mut counted, &mut popped)?;
                 } else {
@@ -228,10 +235,10 @@ impl<'a> Engine<'a> {
                     let p_max = setup.layers[layer].p_max;
                     let mut p = mul(sqrt(self.rng.draw()), p_max);
                     let z = setup.z[sp];
-                    if z < 21 && depth < 2.0 * l1 {
+                    if z < 21 && depth < to_single(2.0 * l1) {
                         // Light recoils near the surface get smaller impact parameters.
                         if z < 14 {
-                            p *= self.rng.draw();
+                            p = mul(p, self.rng.draw());
                         } else {
                             let b = mul(sqrt(self.rng.draw()), p_max);
                             let a = mul(b, sqrt(self.rng.draw()));
@@ -242,7 +249,7 @@ impl<'a> Engine<'a> {
                     position += 1.0;
                     let j = self.slot(position)?;
                     let old = slot.direction.map(f64::from);
-                    let rest = ((e - hit.transfer) as f32 as f64 - de) as f32;
+                    let rest = sub(f64::from(sub(e, hit.transfer) as f32), de) as f32;
                     let direction = new_direction([old[0], old[1], old[2], old[3], hit.phi, hit.psi], true)?;
                     self.stack[j] = Slot {
                         species: slot.species,
@@ -284,16 +291,17 @@ impl<'a> Engine<'a> {
                 s = self.slot(position)?;
                 let slot = self.stack[s];
                 let sp = slot.species as usize;
-                let (e, depth, ed) = (f64::from(slot.energy), f64::from(slot.at[0]), setup.ed[sp].v());
+                let (e, depth) = (f64::from(slot.energy), f64::from(slot.at[0]));
+                let ed = to_single(setup.ed[sp].v());
                 let r = self.rng.draw();
-                if e < ed && depth > 9.0 * r * l1 {
+                if e < ed && depth > to_single(mul(9.0, mul(r, l1))) {
                     self.events.recoil_stays(&slot);
                     continue;
                 }
                 if e >= ed {
                     self.events.vacancy(&self.stack, s)?;
-                    if depth > 2.0 * l1 {
-                        self.stack[s].energy = (e - setup.lattice[sp].v()) as f32;
+                    if depth > to_single(2.0 * l1) {
+                        self.stack[s].energy = sub(e, setup.lattice[sp].v()) as f32;
                     }
                 } else {
                     popped = true;
@@ -318,7 +326,9 @@ impl<'a> Engine<'a> {
         if s.mode.is_monolayer() {
             return Ok(l.spacing);
         }
-        let width = s.bin_width.v();
+        // 0x44b618 and 0x44b963 compare Variants: an Integer plot span
+        // makes the width a Single, even though the flight is a Double.
+        let width = s.bin_width;
         let (xmin, xmax) = (s.xmin.v(), s.xmax.v());
         let spacing = l.spacing;
         let [_, _, p_max, mut length] = helper::flight([ion.e, l.epsilon, l.gamma, l.screening, l.density, PI])?;
@@ -335,16 +345,17 @@ impl<'a> Engine<'a> {
             if distance < spacing {
                 distance = spacing;
             }
-            let mut shrunk = false;
             while mul(length, cx).abs() > distance {
-                shrunk = true;
                 length = mul(length, self.rng.draw());
                 let depth = mul(length, cx).abs();
-                if width > mul(3.0, spacing) {
-                    if depth < width && x > mul(10.0, spacing) {
+                // The end depth becomes the depth tested last (0x4fde74); a break
+                // below changes only the length.
+                end = depth;
+                if width > Num::R8(mul(3.0, spacing)) {
+                    if Num::R8(depth) < width && x > mul(10.0, spacing) {
                         let c = if cx.abs() < 0.01 { 0.01 } else { cx.abs() };
                         let to_edge = div(distance, c);
-                        length = if to_edge < width { to_edge } else { width };
+                        length = if Num::R8(to_edge) < width { to_edge } else { width.v() };
                         break;
                     }
                 } else if depth < spacing {
@@ -353,10 +364,6 @@ impl<'a> Engine<'a> {
                 }
             }
             self.edge = 2;
-            if shrunk {
-                // The original keeps the last test value where the end depth was.
-                end = mul(length, cx).abs();
-            }
         }
         // 0x44b7a0 is called from two places, so both tests can shorten the path.
         for near in [end < xmin || end > xmax, x < p_max && cx < 0.0] {
@@ -377,8 +384,8 @@ impl<'a> Engine<'a> {
                         length = spacing;
                         break;
                     }
-                } else if depth < width {
-                    length = div(width, cx).abs();
+                } else if Num::R8(depth) < width {
+                    length = div(width.v(), cx).abs();
                     break;
                 }
             }
@@ -398,9 +405,9 @@ impl<'a> Engine<'a> {
     }
 
     fn state(ion: &Ion) -> State {
-        let at = |k: usize| if ion.null[k] { Num::Null } else { Num::F64(ion.at[k]) };
+        let at = |k: usize| if ion.null[k] { Num::Null } else { Num::R8(ion.at[k]) };
         let [cx, cy, cz, _] = ion.dir;
-        State { p: Particle { e: Num::F64(ion.e), x: at(0), y: at(1), z: at(2), cosines: [cx, cy, cz] }, layer: ion.layer }
+        State { p: Particle { e: Num::R8(ion.e), x: at(0), y: at(1), z: at(2), cosines: [cx, cy, cz] }, layer: ion.layer }
     }
 
     /// An ion entering at the surface.
@@ -416,7 +423,7 @@ impl<'a> Engine<'a> {
             dir: self.beam,
             null: [false; 3],
             layer: 0,
-            start_x: Some((Num::F64(0.0), false)),
+            start_x: Some((Num::R8(0.0), false)),
         }
     }
 
@@ -430,7 +437,7 @@ impl<'a> Engine<'a> {
         let sine = match start {
             Start { first_eof: true, .. } => 0.0,
             Start { replay_sine: Some(s), .. } => s,
-            _ => sqrt((1.0 - cx * cx).abs()),
+            _ => sqrt(sub(1.0, mul(cx, cx)).abs()),
         };
         Ok((cx, sine))
     }
@@ -441,8 +448,8 @@ impl<'a> Engine<'a> {
         let number = |k: usize| row[k].num().map(Num::v);
         let (x, cy, cz) = (number(2), number(6), number(7));
         let mut side = [number(3), number(4)];
-        let special = start.first_eof || start.replay_sine.is_some() || row[1].is_quoted() || row[2].is_quoted();
-        if !special {
+        // Without an accepted row TRIM skips the steps from 0x44a2ab on.
+        if !(start.first_eof || start.replay_sine.is_some() || start.rejected) {
             if x == Some(0.0) {
                 self.edge = 0;
             }
@@ -455,12 +462,19 @@ impl<'a> Engine<'a> {
         }
         let e = number(1);
         let at = [x, side[0], side[1]].map(|v| v.unwrap_or(0.0));
+        let layer = match (x, start.rejected) {
+            // A rejected row keeps the layer of the ion before it until the first flight. Only
+            // the first line in EXYZ.txt uses it; without an ion before, the index is 0.
+            (_, true) if self.exyz_interval > 0.0 => self.last_layer.ok_or(SUBSCRIPT)?,
+            (None, _) => self.setup.layers.len() - 1,
+            _ => self.setup.layer_of(at[0]),
+        };
         let ion = Ion {
             e: e.unwrap_or(0.0),
             at,
             dir: [cx, cy.unwrap_or(0.0), cz.unwrap_or(0.0), sine],
             null: [x.is_none(), side[0].is_none() || cy.is_none(), side[1].is_none() || cz.is_none()],
-            layer: if x.is_none() { self.setup.layers.len() - 1 } else { self.setup.layer_of(at[0]) },
+            layer,
             start_x: row[2].num().map(|v| (v, row[2].is_quoted())),
         };
         if e.is_none() { Err(INVALID_NULL) } else { Ok(ion) }
@@ -470,16 +484,18 @@ impl<'a> Engine<'a> {
     fn transport(&mut self, ion: &mut Ion, start: Start) -> Result<Fate> {
         let s = self.setup;
         let interval = self.exyz_interval;
-        // An ion from TRIM.DAT starts below E0, so its first line comes from the bin test.
-        let mut bin = if start.first_eof { 0.0 } else { (s.e0 / interval).floor() };
+        // 0x449dc7: a row sets the bin above its energy, so the first test always writes
+        // a line. At the end of the file no row is read and the bin is still 0.
+        let no_row = start.first_eof || start.replay_sine.is_some();
+        let mut bin = if no_row || interval <= 0.0 { 0.0 } else { div(ion.e, interval).floor() + 1.0 };
         let mut first_eof = start.first_eof;
         loop {
             if interval > 0.0 {
-                let now = (ion.e / interval).floor();
+                let now = div(ion.e, interval).floor();
                 if ion.e == s.e0 || now < bin {
                     // The probe spends a random number although only the mean is printed.
                     let probe = self.loss(1, ion.layer, 1.0, ion.e)?;
-                    self.exyz(ion, ion.e / 1000.0, probe.energy_loss - probe.deviation)?;
+                    self.exyz(ion, sub(probe.energy_loss, probe.deviation))?;
                     bin = if ion.e == s.e0 { now - 1.0 } else { now };
                 }
             }
@@ -494,7 +510,7 @@ impl<'a> Engine<'a> {
             if ion.e < STOP_ENERGY {
                 ion.e = STOP_ENERGY;
             }
-            let (from, from_text) = ion.start_x.take().unwrap_or((Num::F64(ion.at[0]), false));
+            let (from, from_text) = ion.start_x.take().unwrap_or((Num::R8(ion.at[0]), false));
             self.previous_x = if first_eof { None } else { Some(from) };
             first_eof = false;
             let [cx, cy, cz, sine] = ion.dir;
@@ -510,10 +526,11 @@ impl<'a> Engine<'a> {
             }
             let species = self.pick(ion.layer);
             self.events.atom = species;
+            self.events.struck = species;
             let p = helper::impact(self.rng.draw(), PI, length, s.layers[ion.layer].density)?;
             let hit = self.collide(1, species, ion.e, p)?;
             let t = hit.transfer;
-            self.recoil_energy = Some(Num::F64(t));
+            self.recoil_energy = Some(Num::R8(t));
             ion.dir = new_direction([cx, cy, cz, sine, hit.phi, hit.psi], false)?;
             ion.e = sub(ion.e, t);
             if ion.null[0] {
@@ -522,7 +539,7 @@ impl<'a> Engine<'a> {
             self.events.state = Self::state(ion);
             self.events.ion_path(from, from_text, loss, t, species);
             ion.at[0] = self.events.state.p.x.v();
-            let transfer = Num::F64(t);
+            let transfer = Num::R8(t);
             self.events.transfer = transfer;
             if s.xmin.v() <= ion.at[0] && ion.at[0] <= s.xmax.v() {
                 if t < STOP_ENERGY {
@@ -549,14 +566,22 @@ impl<'a> Engine<'a> {
 
     fn list_collision(&mut self, species: usize, transfer: Num) -> Result<()> {
         // A cascade leaves the element it hit last in the variable tested here.
-        if self.events.collisions != 0 && transfer.v() > self.setup.ed[self.events.atom].v() {
+        if self.events.collisions != 0 && transfer > self.setup.ed[self.events.atom] {
             self.events.collision(species, transfer)?;
         }
         Ok(())
     }
 
-    fn exyz(&mut self, ion: &Ion, kev: f64, stopping: f64) -> Result<()> {
-        self.events.out.exyz(self.events.ion, kev, ion.at.map(Num::F64), stopping, self.recoil_energy)
+    /// 0x4444f0: an ion below the cutoff is listed with energy 0, which also clears
+    /// the recoil energy; one with exactly the cutoff energy keeps its 1 eV.
+    fn exyz(&mut self, ion: &Ion, stopping: f64) -> Result<()> {
+        let below = ion.e < STOP_ENERGY;
+        let kev = if below { 0.0 } else { div(ion.e, 1000.0) };
+        self.events.out.exyz(self.events.ion, kev, ion.at.map(Num::R8), stopping, self.recoil_energy)?;
+        if below {
+            self.recoil_energy = Some(Num::Int(0));
+        }
+        Ok(())
     }
 
     /// Ion number `number`; `row` comes from TRIM.DAT.
@@ -567,12 +592,13 @@ impl<'a> Engine<'a> {
         }
         let mut ion = match row {
             None => {
-                self.recoil_energy = Some(Num::F64(0.0));
+                self.recoil_energy = Some(Num::R8(0.0));
                 self.beam_ion()
             }
             Some(row) => self.dat_ion(row, start)?,
         };
         let fate = self.transport(&mut ion, start)?;
+        self.last_layer = Some(ion.layer);
         self.events.state = Self::state(&ion);
         if fate == Fate::Stopped {
             if ion.null[1] || ion.null[2] {
@@ -587,14 +613,11 @@ impl<'a> Engine<'a> {
             self.events.ion_summary()?;
         }
         if self.exyz_interval > 0.0 {
-            self.exyz(&ion, if ion.e > STOP_ENERGY { ion.e / 1000.0 } else { 0.0 }, 0.0)?;
-        }
-        if fate == Fate::Stopped {
-            self.recoil_energy = Some(Num::F64(0.0));
+            self.exyz(&ion, 0.0)?;
         }
         self.last = Some(Final {
-            e: Num::F64(ion.e),
-            at: ion.at.map(Num::F64),
+            e: Num::R8(ion.e),
+            at: ion.at.map(Num::R8),
             direction: ion.dir,
             previous_x: self.previous_x,
             fate,
@@ -617,7 +640,7 @@ impl<'a> Engine<'a> {
         let z = row[0].num().ok_or(SUBSCRIPT)?.v();
         let species = (1..=s.species).find(|j| f64::from(s.z[*j]) == z).ok_or(SUBSCRIPT)?;
         let null = [row[3], row[4]].map(|f| f == Field::Null);
-        let number = |k: usize| row[k].num().unwrap_or(Num::F64(0.0));
+        let number = |k: usize| row[k].num().unwrap_or(Num::R8(0.0));
         let (y, zz) = (number(3), number(4));
         let direction = [cx, number(6).v(), number(7).v(), sine];
         self.recoil_energy = Some(transfer);
@@ -633,6 +656,7 @@ impl<'a> Engine<'a> {
         };
         self.events.state = State { p, layer };
         self.events.atom = species;
+        self.events.struck = species;
         self.events.transfer = transfer;
         let x_text = row[2].is_quoted();
         if below {
@@ -654,7 +678,6 @@ impl<'a> Engine<'a> {
         if self.exyz_interval > 0.0 {
             self.events.out.exyz(self.events.ion, 0.0, [x, y, zz], 0.0, self.recoil_energy)?;
         }
-        self.recoil_energy = Some(Num::F64(0.0));
         self.last = Some(Final { e: Num::Int(0), at: [x, y, zz], direction, previous_x: None, fate: Fate::Stopped });
         Ok(())
     }

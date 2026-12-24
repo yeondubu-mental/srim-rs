@@ -28,6 +28,7 @@ Calculates TRIM.IN and writes TRIM's files into <out_dir>, which must be empty
 or new. Calculation types 4 to 8 read TRIM.DAT beside TRIM.IN.
 
 Options:
+  --strict               SRIM-2013 arithmetic and file formats [default]
   --fast                 binary64 on several threads, for calculation types 1 to 3.
                          Agrees with the strict mode statistically, not byte for
                          byte; no COLLISON.txt, EXYZ.txt and SRIM Restore
@@ -38,7 +39,9 @@ Options:
                          in types 6 and 8 [default: yes if TRIM.IN asks for collisions]
   --date <str>           date in file headers, YYYY-MM-DD[Thh:mm:ss] [default: now, UTC]
   --resume <dir>         continue from a SRIM Restore directory. The ion total is
-                         the one in its TDATA.sav; no distribution files are written
+                         the one in its TDATA.sav; keeps previous distributions
+  --write-distributions  with --resume: take the automatic finish branch and
+                         write the eight distribution files
   --previous <dir>       with --resume: output files to append to
 
 Without --fast the output is byte for byte that of SRIM-2013.
@@ -162,6 +165,13 @@ fn trim(a: Arguments) -> Result<bool, Failure> {
         write_3d: a.get("--write-3d").is_some(),
     };
     let fast = a.get("--fast").is_some();
+    if fast && a.get("--strict").is_some() {
+        return Err("choose either --strict or --fast".into());
+    }
+    let distributions = a.get("--write-distributions").is_some();
+    if distributions && a.get("--resume").is_none() {
+        return Err("--write-distributions belongs to --resume".into());
+    }
     if a.get("--threads").is_some() && !fast {
         return Err("--threads belongs to --fast; strict runs use one thread".into());
     }
@@ -177,7 +187,11 @@ fn trim(a: Arguments) -> Result<bool, Failure> {
                 trim_dat: dat.exists().then_some(&dat),
                 previous_outputs: a.get("--previous").map(Path::new),
             };
-            resume(restore, out, &from, &options)?
+            if distributions {
+                srim_trim::resume_with_distributions(restore, out, &from, &options)?
+            } else {
+                resume(restore, out, &from, &options)?
+            }
         }
         None if fast => {
             let input = srim_io::trimin::TrimInput::read(trim_in)?;
@@ -245,7 +259,7 @@ fn command(mut args: Vec<std::ffi::OsString>) -> Result<bool, Failure> {
     match &*name {
         "trim" => {
             let valued = ["--threads", "--cfg", "--cascade-file", "--date", "--resume", "--previous"];
-            trim(Arguments::parse(args, 2, &["--fast", "--write-3d"], &valued)?)
+            trim(Arguments::parse(args, 2, &["--strict", "--fast", "--write-3d", "--write-distributions"], &valued)?)
         }
         "sr" => sr(Arguments::parse(args, 2, &["--gui-report"], &["--date"])?),
         "verify" => {

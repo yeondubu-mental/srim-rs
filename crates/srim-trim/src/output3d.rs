@@ -138,9 +138,9 @@ fn render(state: &DistributionState, table: &Table) -> Result<String> {
     table.about.iter().for_each(|text| line(text));
     line("             The values form a 100x100 spatial array.");
     line("  TARGET     The depth values are in the first column, on the left.");
-    let depth = |bin: i64| (num(state.xmin) + num(state.bin_width) * Num::Int(bin)) + Num::F64(0.01);
+    let depth = |bin: i64| (num(state.xmin) + num(state.bin_width) * Num::Int(bin)) + Num::R8(0.01);
     // Int: bins narrower than 10 Å print 0.
-    let step = raw::floor((((depth(2) + Num::F64(0.1)) - depth(1)) / Num::Int(10)).v());
+    let step = raw::floor((((depth(2) + Num::R8(0.1)) - depth(1)) / Num::Int(10)).v());
     line(&format!("  DEPTH      The grid of values are spaced at intervals of >> {} nm <<", vb_str(step)));
     line("  (Ang)      The Beam enters the target at column #50 of the top row.");
     line(&format!("{} {}", "-".repeat(11), "-".repeat(67)));
@@ -148,7 +148,7 @@ fn render(state: &DistributionState, table: &Table) -> Result<String> {
     let cell = |v: Variant| -> Result<String> {
         let mut v = num(v);
         if table.density {
-            v = v * Num::F64(1e8);
+            v = v * Num::R8(1e8);
         }
         if table.per_ion {
             v = v / ions;

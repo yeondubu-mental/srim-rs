@@ -2,8 +2,8 @@
 //!
 //! The operand types decide the result: Single with Single or Integer stays a
 //! Single, anything with an [`Num::R8`] runs through a 64-bit significand and
-//! an R8 store. [`Num::F64`] marks values that the reference engine carries as
-//! ordinary binary64 until they meet an R8 or a Single.
+//! an R8 store. A comparison of a Single with a Double rounds the Double to a
+//! Single first (MSVBVM50 0x741c70c0, 0x741c71d1).
 
 use srim_io::checkpoint::Variant;
 use srim_io::VbNum;
@@ -18,12 +18,11 @@ pub enum Num {
     /// A Long read back from a saved tally.
     Long(i32),
     F32(f32),
-    F64(f64),
     R8(f64),
     Null,
 }
 
-use Num::{Int, Long, Null, F32, F64, R8};
+use Num::{Int, Long, Null, F32, R8};
 
 impl Num {
     /// Null gives NaN, so every comparison with it is false.
@@ -33,7 +32,7 @@ impl Num {
             Int(v) => v as f64,
             Long(v) => v.into(),
             F32(v) => v.into(),
-            F64(v) | R8(v) => v,
+            R8(v) => v,
             Null => f64::NAN,
         }
     }
@@ -56,7 +55,7 @@ impl Num {
             Int(v) => Some(i32::try_from(v).map_or(VbNum::Double(v as f64), VbNum::Int)),
             Long(v) => Some(VbNum::Int(v)),
             F32(v) => Some(VbNum::Single(v)),
-            F64(v) | R8(v) => Some(VbNum::Double(v)),
+            R8(v) => Some(VbNum::Double(v)),
             Null => None,
         }
     }
@@ -66,7 +65,6 @@ impl Num {
             Int(v) => Int(v.abs()),
             Long(v) => Int(i64::from(v).abs()),
             F32(v) => F32(v.abs()),
-            F64(v) => F64(v.abs()),
             R8(v) => R8(v.abs()),
             Null => Null,
         }
@@ -75,7 +73,7 @@ impl Num {
     pub fn to_variant(self) -> Variant {
         match self {
             F32(v) => Variant::R4(v),
-            F64(v) | R8(v) => Variant::R8(v),
+            R8(v) => Variant::R8(v),
             Long(v) => Variant::I4(v),
             Null => Variant::Null,
             Int(v) => i32::try_from(v).map_or(Variant::R8(v as f64), |v| VbNum::Int(v).into()),
@@ -111,12 +109,12 @@ impl Num {
         if matches!(self, F32(_)) || matches!(other, F32(_)) {
             return if single(self) && single(other) { F32(op.ieee(x, y) as f32) } else { R8(op.x87(x, y)) };
         }
-        let (Some(a), Some(b)) = (self.integer(), other.integer()) else { return F64(op.ieee(x, y)) };
+        let (Some(a), Some(b)) = (self.integer(), other.integer()) else { return R8(op.x87(x, y)) };
         let value = match op {
             Op::Add => a + b,
             Op::Sub => a - b,
             Op::Mul => a * b,
-            Op::Div => return F64(x / y),
+            Op::Div => return R8(raw::div(x, y)),
         };
         if matches!(self, Long(_)) || matches!(other, Long(_)) {
             return i32::try_from(value).map_or(R8(value as f64), Long);
@@ -160,11 +158,10 @@ macro_rules! operator {
             #[inline(always)]
             fn $method(self, other: Num) -> Num {
                 match (self, other) {
-                    (R8(a), R8(b)) | (R8(a), F64(b)) | (F64(a), R8(b)) => R8(raw::$method(a, b)),
-                    (F64(a), F64(b)) => F64(a $op b),
+                    (R8(a), R8(b)) => R8(raw::$method(a, b)),
                     (F32(a), F32(b)) => F32((f64::from(a) $op f64::from(b)) as f32),
-                    (F32(a), R8(b)) | (F32(a), F64(b)) => R8(raw::$method(a.into(), b)),
-                    (R8(a), F32(b)) | (F64(a), F32(b)) => R8(raw::$method(a, b.into())),
+                    (F32(a), R8(b)) => R8(raw::$method(a.into(), b)),
+                    (R8(a), F32(b)) => R8(raw::$method(a, b.into())),
                     _ => self.slow(other, Op::$trait),
                 }
             }
@@ -185,25 +182,43 @@ impl Neg for Num {
             Int(v) => Int(-v),
             Long(v) => Int(-i64::from(v)),
             F32(v) => F32(-v),
-            F64(v) => F64(-v),
             R8(v) => R8(-v),
             Null => Null,
         }
     }
 }
 
-/// Comparison by value.
+/// A Double as it is compared with a Single.
+#[inline(always)]
+pub fn to_single(v: f64) -> f64 {
+    f64::from(v as f32)
+}
+
+impl Num {
+    /// Both values as VB compares them.
+    #[inline(always)]
+    fn compared(self, other: Num) -> (f64, f64) {
+        match (self, other) {
+            (F32(a), R8(b)) => (a.into(), to_single(b)),
+            (R8(a), F32(b)) => (to_single(a), b.into()),
+            _ => (self.v(), other.v()),
+        }
+    }
+}
+
 impl PartialEq for Num {
     #[inline(always)]
     fn eq(&self, other: &Num) -> bool {
-        self.v() == other.v()
+        let (a, b) = self.compared(*other);
+        a == b
     }
 }
 
 impl PartialOrd for Num {
     #[inline(always)]
     fn partial_cmp(&self, other: &Num) -> Option<Ordering> {
-        self.v().partial_cmp(&other.v())
+        let (a, b) = self.compared(*other);
+        a.partial_cmp(&b)
     }
 }
 
@@ -212,7 +227,7 @@ impl From<VbNum> for Num {
         match v {
             VbNum::Int(v) => Int(v.into()),
             VbNum::Single(v) => F32(v),
-            VbNum::Double(v) => F64(v),
+            VbNum::Double(v) => R8(v),
         }
     }
 }
@@ -221,7 +236,7 @@ impl From<VbNum> for Num {
 #[inline(always)]
 pub fn add_to(cell: &mut Variant, v: Num) {
     *cell = match (*cell, v) {
-        (Variant::R8(a), R8(b) | F64(b)) => Variant::R8(raw::add(a, b)),
+        (Variant::R8(a), R8(b)) => Variant::R8(raw::add(a, b)),
         (Variant::R4(a), F32(b)) => Variant::R4(a + b),
         (a, v) => (Num::from_variant(a) + v).to_variant(),
     };

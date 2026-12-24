@@ -3,7 +3,7 @@
 //! Atom 1 is the ion, atoms 2.. are the target elements, bins are 1..=100.
 //! Statements keep the order and types of the original stores.
 
-use crate::error::{Result, BAD_FILE};
+use crate::error::{Result, BAD_FILE, DIVISION_BY_ZERO};
 use crate::num::{add_to, power, Num};
 use crate::output::{CollisionRow, Damage, EventFile, Output, Particle};
 use crate::setup::Setup;
@@ -36,7 +36,7 @@ fn limit(b: f64) -> Num {
     } else if b > 100.0 {
         Num::Int(100)
     } else {
-        Num::F64(b)
+        Num::R8(b)
     }
 }
 
@@ -79,10 +79,16 @@ pub struct Events {
     pub state: State,
     /// Lateral bin of the recoil's start, used for the whole cascade.
     cascade_bin: usize,
+    /// The element hit last, by the ion or a recoil.
     pub atom: usize,
+    /// The element the ion hit last (0x4fd624).
+    pub struck: usize,
     pub transfer: Num,
-    /// Next line number of a cascade list; 1 before its heading, 0 outside.
+    /// Next line number of a cascade list; 1 before its heading or after a lone
+    /// row 0, 0 outside.
     cascade_line: i32,
+    /// The next listed recoil replaced an atom (0x4fd56c).
+    replaced: bool,
     snapshot: Damage,
     ion_snapshot: Damage,
     sputter_snapshot: Num,
@@ -99,9 +105,9 @@ impl Events {
         arrays.stopping = setup.stopping.to_variants();
         let inverse = match setup.bin_width {
             Num::F32(w) => Num::F32((1.0 / f64::from(w)) as f32),
-            w => Num::R8(1.0 / w.v()),
+            w => Num::R8(raw::div(1.0, w.v())),
         };
-        let zero = Num::F64(0.0);
+        let zero = Num::R8(0.0);
         let nowhere = Particle { e: zero, x: zero, y: zero, z: zero, cosines: [0.0; 3] };
         Events {
             out,
@@ -135,8 +141,10 @@ impl Events {
             state: State { p: nowhere, layer: 0 },
             cascade_bin: 1,
             atom: 1,
+            struck: 1,
             transfer: Num::Null,
             cascade_line: 0,
+            replaced: false,
             snapshot: [zero; 4],
             ion_snapshot: [zero; 4],
             sputter_snapshot: zero,
@@ -148,8 +156,6 @@ impl Events {
     pub fn restart_counts(&mut self) {
         self.snapshot = self.damage();
         self.ion_snapshot = self.snapshot;
-        self.sputter_snapshot = self.escaped;
-        self.transmit_snapshot = self.transmitted;
     }
 
     #[inline(always)]
@@ -207,7 +213,7 @@ impl Events {
             return (b1, b2, w, zero, zero, step);
         }
         if !x1_text && x1 == x2 {
-            x2 = x1 + Num::F64(0.01);
+            x2 = x1 + Num::R8(0.01);
             self.state.p.x = x2;
         }
         let length = (x2 - x1).abs();
@@ -255,10 +261,10 @@ impl Events {
             return;
         }
         let path = self.fractions(x1, x1_text);
-        let v = Num::F64(loss) * self.inverse;
+        let v = Num::R8(loss) * self.inverse;
         self.spread(path, v, &[(Tally::Ioniz, 1)], Some(Tally::Ioniz3D));
-        let w = Num::F64(transfer) * self.inverse;
-        if transfer >= self.ed[species].v() {
+        let w = Num::R8(transfer) * self.inverse;
+        if Num::R8(transfer) >= self.ed[species] {
             let row = if self.quick { 2 } else { species };
             self.spread(path, w, &[(Tally::E2Recoil, 1), (Tally::E2Recoil, row)], None);
         } else {
@@ -315,19 +321,23 @@ impl Events {
         const SIXTH: f64 = (1.0f64 / 6.0) as f32 as f64;
         let (epsilon, k) = self.kp[self.state.layer];
         let eps = Num::R8(epsilon) * transfer;
-        let g = (eps + Num::F64(0.4) * power(eps, 0.75)?) + Num::F64(3.4) * power(eps, SIXTH)?;
+        let g = (eps + Num::R8(0.4) * power(eps, 0.75)?) + Num::R8(3.4) * power(eps, SIXTH)?;
         let nu = transfer / (Num::Int(1) + Num::R8(k) * g);
         self.deposit(Tally::Ioniz, 2, Tally::Ioniz3D, b, lat, (transfer - nu) * inv);
         let (ed, lattice) = (self.ed[species], self.lattice[species]);
         if nu < ed {
             self.deposit(Tally::Phonon, 2, Tally::Phonon3D, b, lat, nu * inv);
-        } else if nu < Num::F64(2.5) * ed {
+        } else if nu < Num::R8(2.5) * ed {
             self.vacancies = self.vacancies + inv;
             self.deposit(Tally::Vacancy, 1, Tally::Vac3D, b, lat, inv);
             self.add(Tally::E2Recoil, 1, b, -(lattice * inv));
             self.deposit(Tally::Phonon, 2, Tally::Phonon3D, b, lat, (nu - lattice) * inv);
         } else if nu.v() > 0.0 {
-            let nv = (Num::F64(0.8) * nu) / (Num::Int(2) * ed);
+            // A recoil of the ion's own element from TRIM.DAT finds the ion's entry, whose Ed is 0.
+            if ed.v() == 0.0 {
+                return Err(DIVISION_BY_ZERO);
+            }
+            let nv = (Num::R8(0.8) * nu) / (Num::Int(2) * ed);
             self.vacancies = self.vacancies + inv * nv;
             self.deposit(Tally::Vacancy, 1, Tally::Vac3D, b, lat, inv);
             self.add(Tally::E2Recoil, 1, b, -(lattice * inv));
@@ -360,7 +370,7 @@ impl Events {
     /// flag for an atom taken from the stack below its displacement energy.
     pub fn surface_recoil(&mut self, slot: &Slot, normal: f64, popped: bool) -> Result<()> {
         let s = slot.species as usize;
-        let b = normal * 10.0;
+        let b = raw::mul(normal, 10.0);
         let b = if b < 1.0 { 1 } else if b > 200.0 { 200 } else { b.round_ties_even() as usize };
         self.add(Tally::Sputter, s, b, Num::Int(1));
         if normal < self.surface[s].v() {
@@ -402,7 +412,7 @@ impl Events {
             return Ok(());
         }
         if let Some(p) = previous.map(|p| &stack[p]) {
-            if p.species == slot.species && f64::from(p.energy) > self.ed[p.species as usize].v() {
+            if p.species == slot.species && Num::F32(p.energy) > self.ed[p.species as usize] {
                 self.replacement(stack, s, b, inside)?;
             }
         }
@@ -429,7 +439,11 @@ impl Events {
             self.add(Tally::NoVac3D, b, lat, inv);
             self.deposit(Tally::Phonon, 2, Tally::Phonon3D, b, lat, self.lattice[s] * inv);
         }
-        if self.collisions == 2 { self.cascade_row(stack, at, false) } else { Ok(()) }
+        if self.collisions == 2 {
+            self.replaced = true;
+            return self.cascade_row(stack, at);
+        }
+        Ok(())
     }
 
     /// 0x459b70: an atom that stays at its site leaves its energy there.
@@ -452,7 +466,7 @@ impl Events {
             let b = self.index(x);
             self.deposit(Tally::Vacancy, slot.species as usize, Tally::Vac3D, b, self.cascade_bin, inv);
         }
-        if self.collisions == 2 { self.cascade_row(stack, s, true) } else { Ok(()) }
+        if self.collisions == 2 { self.cascade_row(stack, s) } else { Ok(()) }
     }
 
     /// 0x456790: an ion came to rest.
@@ -500,13 +514,13 @@ impl Events {
 
     /// Electronic stopping (eV/Å) of the ion as COLLISON.txt shows it.
     fn stopping_at(&self, e: Num) -> Result<Num> {
-        let k = raw::floor((Num::R8(client::log(e.v())?) / Num::F64(self.step)).v()) + 1.0;
+        let k = raw::floor((Num::R8(client::log(e.v())?) / Num::R8(self.step)).v()) + 1.0;
         let k = k.clamp(1.0, 999.0) as usize;
-        let a = power(Num::F64(self.ratio), (k - 1) as f64)?;
-        let b = Num::F64(self.ratio) * a;
+        let a = power(Num::R8(self.ratio), (k - 1) as f64)?;
+        let b = Num::R8(self.ratio) * a;
         let cell = |i: usize| {
             let v = self.arrays.stopping[self.state.layer * 1000 + i];
-            if self.loaded_stopping { Num::from_variant(v) } else { Num::F64(v.as_f64()) }
+            if self.loaded_stopping { Num::from_variant(v) } else { Num::R8(v.as_f64()) }
         };
         let (s0, s1) = (cell(k - 1), cell(k));
         Ok(s0 + ((s1 - s0) * (e - a)) / (b - a))
@@ -534,17 +548,18 @@ impl Events {
         self.require_collision_file()?;
         self.cascade_line = 1;
         let row = self.collision_fields(species, transfer)?;
-        self.out.cascade_start(&row, first.at.map(Num::F32))?;
+        self.out.cascade_start(&row, self.z[first.species as usize], first.at.map(Num::F32))?;
         self.cascade_line = 2;
         Ok(())
     }
 
-    fn cascade_row(&mut self, stack: &[Slot], s: usize, vacancy: bool) -> Result<()> {
+    fn cascade_row(&mut self, stack: &[Slot], s: usize) -> Result<()> {
         self.require_collision_file()?;
         if self.cascade_line == 1 {
             // A cascade that began below Ed reaches the heading on its second
-            // listed recoil and prints the heading instead of this row.
-            return self.cascade_start(self.atom, self.transfer, &stack[1]);
+            // listed recoil and prints the heading instead of this row. The jump
+            // to 0x44760c leaves `replaced` set for the next row.
+            return self.cascade_start(self.struck, self.transfer, &stack[1]);
         }
         let slot = &stack[s];
         self.out.cascade_row(
@@ -552,7 +567,7 @@ impl Events {
             self.z[slot.species as usize],
             Num::F32(slot.energy),
             slot.at.map(Num::F32),
-            vacancy,
+            !std::mem::take(&mut self.replaced),
         )?;
         self.cascade_line += 1;
         Ok(())
@@ -577,7 +592,8 @@ impl Events {
         } else if self.collisions == 1 {
             self.out.collision_counts(&row, &new)?;
         } else {
-            if self.cascade_line > 0 {
+            // 0x4454e7: the rule closes a list only from its second line on.
+            if self.cascade_line > 1 {
                 self.out.cascade_end()?;
             }
             self.out.cascade_summary(transfer, &new)?;

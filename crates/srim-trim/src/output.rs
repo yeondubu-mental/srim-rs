@@ -81,7 +81,7 @@ pub fn fmt(v: impl Into<Num>, mask: &str) -> Result<String> {
 
 impl From<f64> for Num {
     fn from(v: f64) -> Num {
-        Num::F64(v)
+        Num::R8(v)
     }
 }
 
@@ -145,7 +145,8 @@ pub struct Output {
     symbol: String,
     ion_z: i32,
     file_cascade: i32,
-    dat: bool,
+    /// Line 8 of TRIM.DAT as it stands there.
+    dat: Option<String>,
     pka: bool,
     /// Header lines of COLLISON.txt that a TRIM.DAT run still replaces.
     ion_lines_left: u8,
@@ -200,8 +201,8 @@ impl Output {
     ) -> Result<Output> {
         let names: Vec<&str> = input.layers.iter().map(|l| l.name.as_str()).collect();
         let title = match dat_title {
-            Some(t) => t.to_owned(),
-            None => run_title(input.ion_z, input.energy, &names, setup.total)?,
+            Some(t) if t.chars().count() > 1 => t.to_owned(),
+            _ => run_title(input.ion_z, input.energy, &names, setup.total)?,
         };
         let header = [
             "===== TRIMOUT.txt: File of Transmitted / Backscattered / Sputtered Atoms =====",
@@ -226,7 +227,7 @@ impl Output {
             symbol: symbol(input.ion_z)?,
             ion_z: input.ion_z,
             file_cascade: input.cascade,
-            dat: dat_title.is_some(),
+            dat: dat_title.map(str::to_owned),
             pka: setup.mode.is_pka(),
             ion_lines_left: 3,
             resumed,
@@ -283,11 +284,13 @@ impl Output {
     }
 
     fn line(&mut self, file: EventFile, line: &str) -> Result<()> {
-        if self.dat && file == EventFile::Collison && self.ion_lines_left > 0 && line.starts_with("\u{ba}     Ion ") {
-            // TRIM.DAT runs replace the three ion lines; the last shows the title.
+        if let (Some(title), EventFile::Collison, 1.., true) =
+            (&self.dat, file, self.ion_lines_left, line.starts_with("\u{ba}     Ion "))
+        {
+            // TRIM.DAT runs replace the three ion lines; the last shows line 8, however short.
+            let title: String = title.chars().take(58).collect();
             self.ion_lines_left -= 1;
             if self.ion_lines_left == 2 {
-                let title: String = self.title.chars().take(58).collect();
                 self.raw(file, "======  Special Calculation based on TRIM.DAT file.  =======")?;
                 self.raw(file, &format!("={:58}=", ""))?;
                 self.raw(file, &format!("={title}="))?;
@@ -555,7 +558,8 @@ impl Output {
     }
 
     pub fn sputtered(&mut self, ion: i32, z: i32, p: &Particle) -> Result<()> {
-        if self.is_open(EventFile::Sputter) || self.is_open(EventFile::Trimout) {
+        // TRIMOUT.txt too depends on the flag of SPUTTER.txt (0x442855).
+        if self.is_open(EventFile::Sputter) {
             let p = Particle { x: if p.x.v() < 0.0 { 0.into() } else { p.x }, ..*p };
             let line = atom_line('S', ion, z, &p, p.cosines.map(|c| c.clamp(-0.9999999, 0.9999999)))?;
             self.line(EventFile::Sputter, &line)?;
@@ -616,15 +620,16 @@ impl Output {
         self.line(EventFile::Collison, &line)
     }
 
-    pub fn cascade_start(&mut self, row: &CollisionRow, site: [Num; 3]) -> Result<()> {
+    /// `z` and `site` belong to the first stack entry.
+    pub fn cascade_start(&mut self, row: &CollisionRow, z: i32, site: [Num; 3]) -> Result<()> {
         const F: EventFile = EventFile::Collison;
         let line = self.collision(row)? + "\u{b3} <== Start of New Cascade  \u{b3}";
         self.line(F, &line)?;
         self.line(F, &"=".repeat(81))?;
         let ion = fmt(row.ion, " 00000")?;
         self.line(F, &format!("  Recoil Atom Energy(eV)   X (A)      Y (A)      Z (A)   Vac Repl Ion Numb{ion}="))?;
-        let recoil = Self::recoil(1, row.z, row.transfer, site, true)?;
-        let label = if self.dat && matches!(self.file_cascade, 6 | 8) {
+        let recoil = Self::recoil(1, z, row.transfer, site, true)?;
+        let label = if self.dat.is_some() && matches!(self.file_cascade, 6 | 8) {
             format!("<\u{c4}Cascade{}\u{db}", fmt(row.ion, "00000")?)
         } else {
             "<\u{c4}Prime Recoil\u{db}".to_owned()

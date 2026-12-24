@@ -16,6 +16,7 @@ pub enum TrimError {
 }
 
 pub(crate) const SUBSCRIPT: TrimError = TrimError::Runtime(9, "Subscript out of range");
+pub(crate) const DIVISION_BY_ZERO: TrimError = TrimError::Runtime(11, "Division by zero");
 pub(crate) const TYPE_MISMATCH: TrimError = TrimError::Runtime(13, "Type mismatch");
 pub(crate) const BAD_FILE: TrimError = TrimError::Runtime(52, "Bad file name or number");
 pub(crate) const END_OF_FILE: TrimError = TrimError::Runtime(62, "Input past end of file");

@@ -24,6 +24,15 @@ $$N = \frac{0.6023\rho}{\langle M_2\rangle}\ \text{(nuclear term)}, \qquad N' = 
 The two constants differ by a factor 1.000116. For each element $j$ with mass ratio $q_j = M_j/M_1$:
 $a_j = 0.4685/(Z_1^{0.23} + Z_j^{0.23})$ and $\gamma_j = 4q_j/(1 + q_j)^2$.
 
+The type of each product matters in $\langle M_2\rangle$. In `sr099` (seed `20280103`), the Nb:Ac
+counts 10:4 give Single fractions. The Nb mass `92.906` makes a Double product, but the Ac mass
+`227` is an Integer. VB rounds the Ac product to Single **before** adding it to the Double sum.
+
+`SRModule.exe` also divides the two masses as Variants before storing $q_j$ as a Double
+(`0x425103`). With two Integers the quotient first rounds to Single. In `sr002 --whole`, writing
+the Fr ion mass as `223` or `223E0` changes the printed nuclear stopping at 160 keV from
+`4.341E+02` to `4.340E+02` MeV/mm. Both spellings have their own regression test.
+
 ## 4.3 Table mode
 
 **Support grid.** Electronic stopping is calculated at 26 energies per decade and interpolated linearly:
@@ -115,8 +124,9 @@ each following step width is zero or negative and the energy runs **backwards**.
 6.99999 eV    ...
 ```
 
-The original never leaves this loop and never closes its file. `srim-rs` reproduces the rows and then reports
-an error instead of looping.
+The original never closes its file. `srim-rs` returns `NonTermination` and the complete 512-byte
+blocks that reached disk. For K → Mg/I (`sr098`, seed `20261224`) that is 9,216 bytes, ending
+partway through a row. The forward He → Tm regression ends normally at 31,473 keV.
 
 - **Verified against the original:** H → Si with E-Max 7, 10 and 25 eV, and a compound with 100 eV.
 - **Prediction of `srim-rs`, not compared with the original:** of the whole-number values from 1 to 1000 keV,
@@ -144,3 +154,8 @@ TRIM limits the exponent to 700 and is not affected.
 |---|---|---|
 | 5, Invalid procedure call | square root of a negative straggling variance | Au → H₂O, 0.001–5000 keV, $C = 0.92$ |
 | 9, Subscript out of range | E-Max below the entry energy 1.1 eV | `entry_below` |
+
+The timing of error 5 matters. If $A < 0$ while $M-A-R^2 \ge 0$ on a nonterminal row, `Sqr(A/2)`
+fails. Before the first row this stops the calculation. The SRModule header enables `On Error Resume Next`
+(`0x40ac70`), so later failures leave the preceding lateral straggling in the output column.
+This is how `sr098` reaches the reversed steps. The GUI calculation has no such handler.

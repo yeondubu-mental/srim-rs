@@ -76,6 +76,23 @@ These are deliberate or plausible approximations, not programming errors.
 
 The reasons in the right-hand column are interpretations.
 
+### Input and restart behavior observed in TRIM.exe
+
+- The reader skips exactly 15 characters before the atomic number on each `Atom` line (`0x43af37`).
+  In `Atom 1 = Si = 14 28.086` it consumes the `1` and reads $Z=4$.
+- AutoSave is a VB Long. Halfway values round to even; `0.4` becomes 0 and `1.5` becomes 2.
+  Zero and values above 32,000 give an interval of 32,000 ions. A Long overflow raises error 6 first.
+- When a Single recoil coordinate or energy is compared with a Double, VB rounds the Double to
+  Single for the comparison. This can change the layer, the loss cap and subsequent random draws.
+- In ion modes 4, 5 and 7, a rejected final `TRIM.DAT` row remains in memory at EOF. TRIM can still
+  run it. The first `EXYZ.txt` line uses the previous layer. An energy below 1 eV prints as zero
+  and clears the stored recoil energy; exactly 1 eV is retained.
+- On resume, TRIM reads the saved layer bottoms, cutoff and minimum $E_d$ separately. Rounding the
+  individual element energies would turn 8.382 eV into 8.38 eV in `resume001`.
+  Each true test adds one to the saved ion number: $E\le E_\text{cut}$, $x<x_\min$, $x\ge x_\text{bottom}$.
+  Two tests hold in `resume015` (7 → 9). None holds in `resume005`: the saved depth is
+  1,070,160 Å and the bottom is 1,070,200 Å, so TRIM finishes ion 11 using its saved direction.
+
 ## 6.6 Data files
 
 **`F12new.bin`, `F21new.BIN`, `F24new.BIN` are fonts for the plots.** They have no effect on the calculation:

@@ -95,6 +95,32 @@ fn every_original_sr_file() {
 }
 
 #[test]
+fn fuzz_tables_and_flushed_loop_prefix() {
+    // sr098 reaches a failed lateral Sqr after the header. The forward
+    // table terminates normally; sr099 has a mix of Integer and Double masses.
+    let dir = data().join("fuzz");
+    let cases = std::fs::read_to_string(dir.join("cases.tsv")).unwrap();
+    // The last two inputs differ only in the spelling of 223 (Integer vs 223E0).
+    assert_eq!(cases.lines().count(), 5);
+    for line in cases.lines() {
+        let mut fields = line.split('\t');
+        let name = fields.next().unwrap();
+        let input = SrInput::read(dir.join(format!("{name}.IN"))).unwrap();
+        let result = report(&input, CalcDate::new(2026, 12, 24), None);
+        let bytes = match fields.next().unwrap() {
+            "ok" => result.unwrap(),
+            "loop" => {
+                let failure = result.unwrap_err();
+                assert_eq!(failure.error, SrError::NonTermination);
+                failure.partial
+            }
+            code => panic!("unexpected outcome {code}"),
+        };
+        assert_eq!(sha256_hex(&bytes), fields.next().unwrap(), "{name}");
+    }
+}
+
+#[test]
 fn named_run_time_errors() {
     let fail = |name: &str| {
         let si = SrInput::read(data().join("native").join(name).join("SR.IN")).unwrap();

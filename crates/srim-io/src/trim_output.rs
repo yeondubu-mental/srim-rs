@@ -270,18 +270,19 @@ pub struct DistributionState<'a> {
 /// `====== TRIM Calc.= ...` heading of a run.
 pub fn run_title(ion_z: i32, energy_kev: VbNum, layer_names: &[&str], depth: f64) -> Result<String> {
     let short = |v: f64| left(&vb_cstr(v), 4);
+    let scaled = |v: f64, scale: f64| (F80::from(v) / F80::from(scale)).to_f64();
     let ev = mul(energy_kev.into(), int(1000))?.as_f64();
     let energy = match ev {
-        _ if ev >= 1e9 => short(ev / 1e9) + " GeV",
-        _ if ev >= 1e6 => short(ev / 1e6) + " MeV",
-        _ if ev >= 1e3 => short(ev / 1e3) + " keV",
+        _ if ev >= 1e9 => short(scaled(ev, 1e9)) + " GeV",
+        _ if ev >= 1e6 => short(scaled(ev, 1e6)) + " MeV",
+        _ if ev >= 1e3 => short(scaled(ev, 1e3)) + " keV",
         _ => short(ev.round_ties_even()) + " eV ",
     };
     let size = depth.abs();
     let (value, unit) = [(1e13, " km"), (1e10, " m"), (1e7, " mm"), (1e4, " um")]
         .into_iter()
         .find(|(limit, _)| size >= *limit)
-        .map_or((size.round_ties_even(), " A"), |(limit, unit)| (size / limit, unit));
+        .map_or((size.round_ties_even(), " A"), |(limit, unit)| (scaled(size, limit), unit));
     // The last four of at most five characters.
     let digits = left(&vb_str(value), 5);
     let digits = &digits[digits.len().saturating_sub(4)..];
@@ -322,6 +323,7 @@ impl<'a> DistributionState<'a> {
     ///
     /// `dat_title` is the eighth line of TRIM.DAT ([`crate::trimin::TrimDat::title`]),
     /// which replaces the heading in calculation types 4 to 8. Pass `None` otherwise.
+    /// With an event file open, a line of fewer than two characters does not (`0x43bb0c`).
     pub fn new(input: &TrimInput, arrays: &'a RestoreArrays, totals: RunTotals, dat_title: Option<&str>) -> Result<Self> {
         let count = input.elements.len();
         let lengths = [arrays.elements, input.ed.len(), input.lattice.len(), input.surface.len()];
@@ -370,7 +372,10 @@ impl<'a> DistributionState<'a> {
             for (fraction, atom) in fractions.iter().zip(&atoms[1..]) {
                 mass = add(mass, mul(Variant::R4(*fraction), atom.mass)?)?;
             }
-            depth = add(depth, layer.width.into())?;
+            depth = match layer.bottom {
+                Some(v) => v.into(),
+                None => add(depth, layer.width.into())?,
+            };
             let density = layer.density.to_single()?;
             layers.push(LayerState {
                 name: layer.name.clone(),
@@ -381,13 +386,15 @@ impl<'a> DistributionState<'a> {
                 fractions,
             });
         }
+        let event_files =
+            [input.file_backscatt, input.file_transmit, input.file_sputtered].contains(&1) || input.file_collisions > 0;
         let title = match dat_title {
-            Some(title) => title.to_owned(),
-            None if [input.file_backscatt, input.file_transmit, input.file_sputtered].contains(&1) || input.file_collisions > 0 => {
+            Some(title) if title.chars().count() > 1 || !event_files => title.to_owned(),
+            _ if event_files => {
                 let names: Vec<&str> = input.layers.iter().map(|l| l.name.as_str()).collect();
                 run_title(input.ion_z, input.energy, &names, depth.as_f64())?
             }
-            None => String::new(),
+            _ => String::new(),
         };
         let mut average_lattice = Variant::Empty;
         for value in &input.lattice {
@@ -556,7 +563,11 @@ impl Writer<'_> {
     fn density(&mut self, index: usize, digits: usize) {
         let layer = &self.state.layers[index];
         let n = layer.number_density.as_f64();
-        let (value, unit) = if n >= 0.01 { (n * 100.0, "E22") } else { (n / 10.0, "E19") };
+        let (value, unit) = if n >= 0.01 {
+            ((F80::from(n) * F80::from(100.0)).to_f64(), "E22")
+        } else {
+            ((F80::from(n) / F80::from(10.0)).to_f64(), "E19")
+        };
         let line = format!(
             "  Layer #{}- Density ={}{unit} atoms/cm3 ={} g/cm3",
             vb_str(index as i32 + 1),

@@ -99,6 +99,7 @@ pub fn call(operation: &str, operands: &[u64]) -> Result<Reply> {
                 p758: v[10],
                 random: v[11],
                 mass_is_single: flag(v[12])?,
+                energy_is_single: false,
                 relativistic_no_sqrt: flag(v[13])?,
             })?;
             let all = [r.energy_loss, r.deviation, f64::from(u8::from(r.capped))];

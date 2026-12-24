@@ -289,7 +289,7 @@ pub fn stopping(
     gas: bool,
     correction: f64,
 ) -> Result<f64> {
-    stopping_per_amu(k, z1, z2, energy / mass, gas, correction)
+    stopping_per_amu(k, z1, z2, div(energy, mass), gas, correction)
 }
 
 /// The logarithmic grid in keV/amu from 1 eV total energy to `emax` keV.
@@ -413,16 +413,10 @@ pub fn layer_fractions(stoich: &[f64]) -> Result<Vec<f32>> {
 pub fn mean_mass(fractions: &[f32], masses: &[VbNum]) -> Result<(f64, bool)> {
     let (mut sum, mut is_single) = (0.0, true);
     for (&c, m) in fractions.iter().zip(masses) {
-        let mut product = f64::from(c) * m.as_f64();
-        let product_single = matches!(m.vartype(), 2 | 4);
-        if product_single {
-            product = single(product)?;
-        }
+        let (c, m, product_single) = (f64::from(c), m.as_f64(), matches!(m.vartype(), 2 | 4));
+        let product = if product_single { single(c * m)? } else { mul(c, m) };
         is_single &= product_single;
-        sum += product;
-        if is_single {
-            sum = single(sum)?;
-        }
+        sum = if is_single { single(sum + product)? } else { add(sum, product) };
     }
     Ok((sum, is_single))
 }
@@ -465,7 +459,8 @@ impl StoppingTables {
                         let fraction = f64::from(layer.fractions[j]);
                         if fraction != 0.0 {
                             let s = mul(mul(core, fade(scale, denominator, layer.correction)?), 10.0);
-                            table[n * GRID_POINTS + i] += mul(mul(s, fraction), layer.number_density);
+                            let cell = &mut table[n * GRID_POINTS + i];
+                            *cell = add(*cell, mul(mul(s, fraction), layer.number_density));
                         }
                     }
                 }

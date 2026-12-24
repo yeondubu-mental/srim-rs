@@ -143,6 +143,8 @@ pub struct LossInput {
     pub p758: f64,
     pub random: f64,
     pub mass_is_single: bool,
+    /// A Single energy: the loss is rounded to a Single to compare them.
+    pub energy_is_single: bool,
     pub relativistic_no_sqrt: bool,
 }
 
@@ -185,7 +187,8 @@ pub fn loss(v: &LossInput) -> Result<Loss> {
         deviation = if deviation > 0.0 { mean } else { -mean };
     }
     let total = add(mean, deviation);
-    let capped = total > energy;
+    let compared = if v.energy_is_single { f64::from(total as f32) } else { total };
+    let capped = compared > energy;
     Ok(Loss {
         energy_loss: finite(if capped { energy } else { total })?,
         deviation: finite(deviation)?,

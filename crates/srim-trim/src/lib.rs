@@ -24,4 +24,4 @@ pub use error::{Result, TrimError};
 pub use fast::run_fast;
 pub use output::Timestamp;
 pub use output3d::FILES_3D;
-pub use run::{resume, run, Options, Resume, Summary, OUTPUT_FILES, RESTORE_DIRECTORY};
+pub use run::{resume, resume_with_distributions, run, Options, Resume, Summary, OUTPUT_FILES, RESTORE_DIRECTORY};

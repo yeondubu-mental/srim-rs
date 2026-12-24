@@ -97,6 +97,10 @@ see [E6](06-errors-and-quirks.md#61-code-that-contradicts-its-purpose).
    rows, plot windows and 3D files.
 5. **`srim-rs`.** The same engines in Rust. The x87 arithmetic is done in software on integers, so no
    helper program, compiler flag or system math library can change a bit.
+6. **Randomized comparisons.** `tools/fuzz_oracle.py` generates new SR tables and energy lists, TRIM
+   runs in modes 1–8 and checkpoint continuations. It compares the outcome, file names, text and
+   binary saves with SRIM-2013 under Wine. [Chapter 7](07-rust-and-verification.md#75-verification)
+   separates these runs from the cases kept as regression tests.
 
 | Crate | Task |
 |---|---|

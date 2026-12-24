@@ -22,7 +22,7 @@ impl Field {
     pub fn num(self) -> Option<Num> {
         match self {
             Field::Num(v) => Some(v),
-            Field::Quoted(v) => Some(Num::F64(v)),
+            Field::Quoted(v) => Some(Num::R8(v)),
             Field::Null | Field::Text => None,
         }
     }
@@ -164,7 +164,7 @@ fn row(c: &mut Cursor, ions: bool) -> Result<Option<Row>> {
             c.take(end)
         };
         if k == 0 && ions {
-            *cell = Field::Num(Num::F64(0.0));
+            *cell = Field::Num(Num::R8(0.0));
             continue;
         }
         let number = match number(&token, quoted) {
@@ -188,7 +188,7 @@ fn row(c: &mut Cursor, ions: bool) -> Result<Option<Row>> {
             Some(v) if !ions && !quoted && v.trunc() == v && v.abs() <= 2147483648.0 && v < 2147483648.0 && plain(&token) => {
                 Field::Num(Num::Int(v as i64))
             }
-            Some(v) => Field::Num(Num::F64(v)),
+            Some(v) => Field::Num(Num::R8(v)),
         };
     }
     Ok(Some(row))
@@ -266,11 +266,14 @@ pub struct Selection {
     pub sources: Vec<i32>,
     /// Rows TRIM rejected with a message box.
     pub omitted: Vec<i32>,
+    /// The last row of `rows` was rejected and runs all the same.
+    pub rejected_last: bool,
     pub error: Option<TrimError>,
 }
 
-/// Ion rows (modes 4, 5 and 8): a depth below the target or an energy above
-/// E0 omits the row.
+/// Ion rows (modes 4, 5 and 8), 0x449c10: a depth below the target or an energy
+/// above E0 omits the row. After an omitted row TRIM goes back to its `EOF` test;
+/// at the end of the file it leaves with that row in memory and runs it.
 pub fn select_ions(rows: Vec<Row>, error: Option<TrimError>, skip: i32, total: f64, e0: f64) -> Selection {
     let last = skip + rows.len() as i32;
     let mut out = Selection { error, ..Selection::default() };
@@ -279,8 +282,8 @@ pub fn select_ions(rows: Vec<Row>, error: Option<TrimError>, skip: i32, total: f
         let quoted = row[1].is_quoted() || row[2].is_quoted();
         if quoted || row[2].value() > total || row[1].value() > e0 {
             out.omitted.push(n);
-            // At EOF after a quoted row TRIM runs the last loaded record.
-            if !(quoted && n == last && out.error.is_none()) {
+            out.rejected_last = n == last && out.error.is_none();
+            if !out.rejected_last {
                 continue;
             }
         }

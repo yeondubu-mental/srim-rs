@@ -119,8 +119,9 @@ pub struct Setup {
     pub ed: Vec<Num>,
     pub lattice: Vec<Num>,
     pub surface: Vec<Num>,
-    /// Layer bottoms.
+    /// Layer bottoms, and as a Single recoil depth is compared with them.
     pub bottom: Vec<f64>,
+    pub single_bottom: Vec<f64>,
     pub total: f64,
     pub xmin: Num,
     pub xmax: Num,
@@ -176,12 +177,12 @@ fn energies(raw: &[VbNum], default: i64, displacement: bool) -> Vec<Num> {
 }
 
 /// Bin width, a Single when the plot limits are Integers.
-fn plot_width(input: &TrimInput, total: f64) -> (Num, Num, Num) {
+fn plot_width(input: &TrimInput, total: Num) -> (Num, Num, Num) {
     let short = |v: i64| i16::try_from(v).is_ok();
     let integer = |v: VbNum| if let VbNum::Int(v) = v { Some(i64::from(v)).filter(|v| short(*v)) } else { None };
     let xmin = Num::from(input.xmin);
     let given = input.xmax.as_f64() != 0.0;
-    let xmax = if given { input.xmax.into() } else { Num::F64(total) };
+    let xmax = if given { input.xmax.into() } else { total };
     let end = if given {
         integer(input.xmax)
     } else {
@@ -190,7 +191,7 @@ fn plot_width(input: &TrimInput, total: f64) -> (Num, Num, Num) {
     let span = end.zip(integer(input.xmin)).map(|(b, a)| b - a).filter(|v| short(*v));
     let width = match span {
         Some(span) => Num::F32((span as f64 / 100.0) as f32),
-        None => Num::F64((xmax - xmin).v() / 100.0),
+        None => Num::R8(div((xmax - xmin).v(), 100.0)),
     };
     (xmin, xmax, width)
 }
@@ -211,13 +212,19 @@ impl Setup {
         mass.extend(input.elements.iter().map(|e| e.mass.as_f64()));
 
         let mut bottom = Vec::with_capacity(input.layers.len());
-        let mut total = 0.0;
+        let mut total = Num::Int(0);
         for layer in &input.layers {
-            total += layer.width.as_f64();
+            total = layer.bottom.map_or_else(|| total + layer.width.into(), Num::from);
+            if total.v() > f64::from(i32::MAX) {
+                total = Num::R8(total.v());
+            }
             bottom.push(total);
         }
         let (xmin, xmax, bin_width) = plot_width(input, total);
-        let e0 = input.energy.as_f64() * 1000.0;
+        // Whole-number widths add up to a Long, which a Single meets as a Double.
+        let single_bottom = bottom.iter().map(|b| if let Num::Int(v) = b { *v as f64 } else { single(b.v()) }).collect();
+        let (bottom, total): (Vec<f64>, f64) = (bottom.into_iter().map(Num::v).collect(), total.v());
+        let e0 = mul(input.energy.as_f64(), 1000.0);
         let angle = input.angle.as_f64();
         let angle = div(mul(PI, if (0.0..90.0).contains(&angle) { angle } else { 0.0 }), 180.0);
 
@@ -277,7 +284,7 @@ impl Setup {
                     mu,
                     gamma: div(mul(mu, 4.0), power(plus, 2.0)?),
                     screening,
-                    epsilon: screening / ((f64::from(z[a] * z[b]) * 14.41) * plus),
+                    epsilon: div(screening, mul(mul(f64::from(z[a] * z[b]), 14.41), plus)),
                 };
             }
         }
@@ -294,6 +301,7 @@ impl Setup {
             lattice: energies(&input.lattice, 2, false),
             surface: energies(&input.surface, 4, false),
             bottom,
+            single_bottom,
             total,
             xmin,
             xmax,
@@ -337,7 +345,7 @@ impl Setup {
         } else {
             let mut row = [Field::Num(Num::Int(0)); 8];
             row[0] = Field::Num(Num::Int(z1.into()));
-            row[1] = Field::Num(Num::F64(end));
+            row[1] = Field::Num(Num::R8(end));
             dat.rows.push(row);
             dat.sources.push(0);
         }
@@ -349,6 +357,16 @@ impl Setup {
     pub fn layer_of(&self, x: f64) -> usize {
         let last = self.bottom.len() - 1;
         (0..last).find(|i| x < self.bottom[*i]).unwrap_or(last)
+    }
+
+    /// Layer of a recoil, whose depth is a Single; `None` below the target.
+    #[inline(always)]
+    pub fn recoil_layer(&self, x: f32) -> Option<usize> {
+        let (x, last) = (f64::from(x), self.single_bottom.len() - 1);
+        if x > self.single_bottom[last] {
+            return None;
+        }
+        Some((0..last).find(|i| x < self.single_bottom[*i]).unwrap_or(last))
     }
 
     /// Entry direction (cos x, cos y, cos z, sin x).

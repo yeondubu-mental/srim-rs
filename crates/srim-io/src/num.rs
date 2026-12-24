@@ -64,6 +64,12 @@ impl VbNum {
     pub(crate) fn trunc_i32(self) -> Result<i32> {
         i32::try_from(self.trunc_i64()?).map_err(|_| Error::Overflow("value does not fit a Long".into()))
     }
+
+    /// `Input #` into a Long variable: ties round to even, error 6 outside its range.
+    pub(crate) fn to_long(self) -> Result<i32> {
+        let v = self.as_f64().round_ties_even();
+        if (-2147483648.0..=2147483647.0).contains(&v) { Ok(v as i32) } else { Err(Error::Runtime(6, "Overflow")) }
+    }
 }
 
 impl From<i32> for VbNum {

@@ -1,12 +1,14 @@
 //! Runs whose complete output the Python port's tests check against the original
 //! TRIM.exe: errors, random-number counts and the SHA-256 of every file.
 //!
-//! `tools/export_native.py` writes `tests/native`: the cases, and every input as a
-//! blob named by its hash.
+//! `tests/native` holds the cases, and every input as a blob named by its hash. The
+//! `fuzz.*` cases come from `tools/fuzz_oracle.py`. Their 3D files were not made
+//! (`no_3d`), and all date lines are set to one time.
 
 use srim_io::sha256_hex;
+use srim_io::trim_output::DistributionFile;
 use srim_io::trimin::TrimSettings;
-use srim_trim::{resume, run, Options, Resume, Timestamp, TrimError, FILES_3D};
+use srim_trim::{resume, resume_with_distributions, run, Options, Resume, Timestamp, TrimError, FILES_3D, RESTORE_DIRECTORY};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -34,6 +36,28 @@ fn hashes(directory: &Path, base: &Path, out: &mut BTreeMap<String, String>) {
     }
 }
 
+/// Recreate the checkpoint instead of storing the tallies. Only event files
+/// survive the first run in the oracle's automatic-resume tests.
+fn checkpoint(work: &Path, total: &str, options: &Options) {
+    let previous = work.join("previous");
+    run(work.join("in/TRIM.IN"), &previous, options).expect("first run");
+    let restore = work.join("restore");
+    std::fs::rename(previous.join(RESTORE_DIRECTORY), &restore).unwrap();
+    for file in DistributionFile::ALL {
+        std::fs::remove_file(previous.join(file.file_name())).unwrap();
+    }
+    // Mirror edited(..., 10, ...) in fuzz_oracle.py, preserving all Latin-1 bytes.
+    let path = restore.join("TDATA.sav");
+    let mut data = std::fs::read(&path).unwrap();
+    let start = data.iter().enumerate().filter(|(_, c)| **c == b'\n').nth(8).unwrap().0 + 1;
+    let end = start + data[start..].iter().position(|&c| c == b'\r').unwrap();
+    let mut fields: Vec<_> = std::str::from_utf8(&data[start..end]).unwrap().split_ascii_whitespace().collect();
+    fields[1] = total;
+    let line = format!(" {}", fields.join("  "));
+    data.splice(start..end, line.bytes());
+    std::fs::write(path, data).unwrap();
+}
+
 /// The differences of one case, empty if it agrees.
 fn check(rows: &Rows, work: &Path, resume_3d: bool) -> Vec<String> {
     let _ = std::fs::remove_dir_all(work);
@@ -59,11 +83,15 @@ fn check(rows: &Rows, work: &Path, resume_3d: bool) -> Vec<String> {
         date: Timestamp::parse(one("date").unwrap()).unwrap(),
         cascade_file: one("cascade_file").map(|v| v == "yes"),
         settings,
-        write_3d: fresh || resume_3d,
+        write_3d: (fresh && one("no_3d").is_none()) || resume_3d,
     });
     let result = options.and_then(|options| {
         if fresh {
             return run(work.join("in/TRIM.IN"), &out, &options);
+        }
+        let total = one("resume_total");
+        if let Some(n) = total {
+            checkpoint(work, n, &options);
         }
         let (trim_in, trim_dat, previous) = (work.join("in/TRIM.IN"), work.join("in/TRIM.DAT"), work.join("previous"));
         let from = Resume {
@@ -71,7 +99,11 @@ fn check(rows: &Rows, work: &Path, resume_3d: bool) -> Vec<String> {
             trim_dat: trim_dat.exists().then_some(&trim_dat),
             previous_outputs: previous.exists().then_some(&previous),
         };
-        resume(work.join("restore"), &out, &from, &options)
+        if total.is_some() {
+            resume_with_distributions(work.join("restore"), &out, &from, &options)
+        } else {
+            resume(work.join("restore"), &out, &from, &options)
+        }
     });
 
     let mut bad = Vec::new();
@@ -140,7 +172,7 @@ fn resumed_run_writes_the_3d_files() {
 #[test]
 fn native_sessions() {
     let cases = cases(CASES);
-    assert_eq!(cases.len(), 362);
+    assert_eq!(cases.len(), 362 + 21 + 5 + 5);
     let filter = &std::env::var("SRIM_NATIVE_CASE").unwrap_or_default();
     let work = std::env::temp_dir().join(format!("srim-native-{}", std::process::id()));
     let (next, files) = (AtomicUsize::new(0), AtomicUsize::new(0));
