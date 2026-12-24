@@ -128,7 +128,7 @@ pub enum EventFile {
 
 const SRIM_LINE: &str = "============================== SRIM-2013.00 ==============================";
 const SIGNED: &str = "  0.0000E+00; -0.0000E+00";
-const COLLISION_HEAD: [&str; 4] = [
+pub(crate) const COLLISION_HEAD: [&str; 4] = [
     "======================================================================================================",
     "  Ion    Energy    Depth     Lateral Distance (A)   Se    Atom  Recoil    Target Target Target Target ",
     "  Numb   (keV)      (A)       Y Axis    Z Axis    (eV/A)  Hit  Energy(eV) DISP.  VAC.   REPLAC INTER  ",
@@ -621,7 +621,7 @@ impl Output {
     }
 
     /// `z` and `site` belong to the first stack entry.
-    pub fn cascade_start(&mut self, row: &CollisionRow, z: i32, site: [Num; 3]) -> Result<()> {
+    pub fn cascade_start(&mut self, row: &CollisionRow, dat_row: i32, z: i32, site: [Num; 3]) -> Result<()> {
         const F: EventFile = EventFile::Collison;
         let line = self.collision(row)? + "\u{b3} <== Start of New Cascade  \u{b3}";
         self.line(F, &line)?;
@@ -630,7 +630,8 @@ impl Output {
         self.line(F, &format!("  Recoil Atom Energy(eV)   X (A)      Y (A)      Z (A)   Vac Repl Ion Numb{ion}="))?;
         let recoil = Self::recoil(1, z, row.transfer, site, true)?;
         let label = if self.dat.is_some() && matches!(self.file_cascade, 6 | 8) {
-            format!("<\u{c4}Cascade{}\u{db}", fmt(row.ion, "00000")?)
+            // The label counts the rows of TRIM.DAT, the rest of the file the accepted ones.
+            format!("<\u{c4}Cascade{}\u{db}", fmt(dat_row, "00000")?)
         } else {
             "<\u{c4}Prime Recoil\u{db}".to_owned()
         };
@@ -701,6 +702,11 @@ impl Output {
             self.line(F, &format!("{a}{}{b}{}00{end}", fmt(v, "000000.0")?, fmt(w, "0000000.0")?))?;
         }
         self.all(F, &COLLISION_HEAD)
+    }
+
+    /// Write what has been buffered, so that a killed run leaves every ion of its checkpoint.
+    pub fn flush(&mut self) -> Result<()> {
+        Ok(self.files.iter_mut().flatten().try_for_each(Write::flush)?)
     }
 
     pub fn finish(&mut self) -> Result<()> {

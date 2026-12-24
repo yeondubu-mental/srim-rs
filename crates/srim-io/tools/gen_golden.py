@@ -442,6 +442,14 @@ def num():
     return R8(10 ** rnd.uniform(-9, 12))
 
 
+def zones(values):
+    """`Print #` with commas (0x463a13): every value starts at the next 14-column zone."""
+    line = ''
+    for k, v in enumerate(values):
+        line += ' ' * (14 - len(line) % 14 if k else 0) + ('' if v is None else vbfmt.vb_format(v, '0.00000E+000'))
+    return line.encode()
+
+
 stock_settings = trim_settings.read_trim_cfg(DATA / 'TRIM.cfg')
 tag = lambda v: ('s' if isinstance(v, F32) else '') + n(v)
 rows = []
@@ -479,6 +487,10 @@ for _ in range(150 * SCALE):
             if getattr(e, 'code', None) != 5:
                 raise
         expected = (Path(tmp) / 'TDATA.sav').read_bytes()
+    # The port puts two blanks between the sums, which only holds without negative ones.
+    lines, sums = expected.split(b'\r\n'), list(f.values())[3:] + final[8:]
+    lines[15], lines[17], lines[18] = zones(sums[:8]), zones(sums[8:12]), zones(sums[12:])
+    expected = b'\r\n'.join(lines)
     files = [ti.file_sputtered, ti.file_ranges, ti.file_backscatt, ti.file_transmit]
     files = [2 * v for v in files] if resumed else files
     flags = [mode, *files, (2 if resumed else 1) if ti.file_collisions else 0, sim.g1e0, sim.rng.s1, sim.rng.s2]

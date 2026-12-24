@@ -8,6 +8,8 @@ pub type Result<T> = std::result::Result<T, TrimError>;
 pub enum TrimError {
     /// A VB run-time error: TRIM shows its box and stops. Files written so far are kept.
     Runtime(u16, &'static str),
+    /// TRIM runs on without an end or a message.
+    NonTermination,
     /// Invalid input or a request outside the reproduced range.
     Input(String),
     /// A formula left its domain; the original's behavior there is not known.
@@ -15,6 +17,7 @@ pub enum TrimError {
     Io(String),
 }
 
+pub(crate) const OVERFLOW: TrimError = TrimError::Runtime(6, "Overflow");
 pub(crate) const SUBSCRIPT: TrimError = TrimError::Runtime(9, "Subscript out of range");
 pub(crate) const DIVISION_BY_ZERO: TrimError = TrimError::Runtime(11, "Division by zero");
 pub(crate) const TYPE_MISMATCH: TrimError = TrimError::Runtime(13, "Type mismatch");
@@ -38,6 +41,9 @@ impl fmt::Display for TrimError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             TrimError::Runtime(code, text) => write!(f, "Run-time error '{code}': {text}"),
+            TrimError::NonTermination => {
+                f.write_str("TRIM loops without end: an ion turns back in a plot window whose Xmin lies above Xmax")
+            }
             TrimError::Input(t) | TrimError::Io(t) => f.write_str(t),
             TrimError::Domain(t) => write!(f, "calculation outside its domain: {t}"),
         }
@@ -54,7 +60,12 @@ impl From<X87Error> for TrimError {
 
 impl From<SrError> for TrimError {
     fn from(e: SrError) -> Self {
-        TrimError::Domain(e.to_string())
+        match e {
+            SrError::InvalidProcedureCall(_) => INVALID_CALL,
+            SrError::Overflow(_) => OVERFLOW,
+            SrError::DivisionByZero(_) => DIVISION_BY_ZERO,
+            e => TrimError::Domain(e.to_string()),
+        }
     }
 }
 

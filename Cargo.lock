@@ -3,9 +3,19 @@
 version = 4
 
 [[package]]
+name = "srim-builder"
+version = "0.1.0"
+dependencies = [
+ "srim-io",
+ "srim-sr",
+ "srim-x87",
+]
+
+[[package]]
 name = "srim-cli"
 version = "0.1.0"
 dependencies = [
+ "srim-builder",
  "srim-io",
  "srim-sr",
  "srim-trim",

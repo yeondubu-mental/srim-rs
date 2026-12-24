@@ -13,6 +13,7 @@ doc = false
 
 [dependencies]
 pyo3 = { version = "0.30.1", features = ["abi3-py39"] }
+srim-builder = { path = "../srim-builder" }
 srim-cli = { path = "../srim-cli" }
 srim-io = { path = "../srim-io" }
 srim-sr = { path = "../srim-sr" }

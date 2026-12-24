@@ -1,0 +1,18 @@
+---Stopping/Range Input Data (Number-format: Period = Decimal Point)
+---Output File Name
+"Fuzz 015.txt"
+---Ion(Z), Ion Mass(u)
+56   142.5
+---Target Data: (Solid=0,Gas=1), Density(g/cm3), Compound Corr.
+0    1.009    1
+---Number of Target Elements
+ 4 
+---Target Elements: (Z), Target name, Stoich, Target Mass(u)
+60   "Neodymium"   2   144.24
+59   "Praseodymium"   12   140.91
+71   "Lutetium"   9   174.97
+47   "Silver"   12   107.87
+---Output Stopping Units (1-8)
+ 8
+---Ion Energy : E-Min(keV), E-Max(keV)
+ 100    8478.09

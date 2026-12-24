@@ -456,8 +456,13 @@ fn field(v: Option<VbNum>, mask: &str) -> Result<String> {
     crate::vbfmt::vb_format_opt(v, mask)
 }
 
-fn fields(values: &[Option<VbNum>], mask: &str, separator: &str) -> Result<String> {
-    Ok(values.iter().map(|v| field(*v, mask)).collect::<Result<Vec<_>>>()?.join(separator))
+fn fields(values: &[Option<VbNum>], mask: &str) -> Result<Vec<String>> {
+    values.iter().map(|v| field(*v, mask)).collect()
+}
+
+/// Sums in print zones: a negative one, from a negative bin width, takes a blank less.
+fn sums(values: &[Option<VbNum>]) -> Result<String> {
+    Ok(print_zones(&fields(values, "0.00000E+000")?))
 }
 
 impl TdataState {
@@ -485,12 +490,12 @@ impl TdataState {
             "CURRENT ION: Energy(eV),  Depth (X,Y,Z), Trajectory: Cos(X,Y,Z), Sin(X)".into(),
             ion.join(" "),
             "ION AVGS:  Range,      Straggling,   Vacancies/Ion".into(),
-            "        ".to_owned() + &fields(&self.averages, "0.0000E+00", "   ")?,
+            "        ".to_owned() + &fields(&self.averages, "0.0000E+00")?.join("   "),
             "ION SUMS:  Range,Straggling,(Vacancies,Replacements,Interstitials)/Ang.".into(),
-            fields(&self.sums, "0.00000E+000", "  ")?,
+            sums(&self.sums)?,
             "Ion Y-Z Lateral Data :  Range, Straggling, Kurtosis, Radial Dev.".into(),
-            fields(&self.lateral_sums, "0.00000E+000", "  ")?,
-            fields(&self.lateral, "0.00000E+000", "  ")?,
+            sums(&self.lateral_sums)?,
+            sums(&self.lateral)?,
             "Cascade Type, FileFLAGS: Sputter, Ranges, Backscatter, Transmit, Collisions, Random Seeds(2)".into(),
             "  ".to_owned() + &self.flags.map(|v| v.to_string()).join(" "),
             "TGT DATA: ------- Numb.Elements, Numb.Layers -----------------".into(),

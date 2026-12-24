@@ -12,10 +12,13 @@ use srim_io::trimin::TrimInput;
 use srim_io::VbNum;
 use srim_x87::client::{exponential, log, log10, log_quotient, power as pow, scaled_difference};
 use srim_x87::raw::{add, div, mul, sqrt, sub};
+use std::path::Path;
 use std::sync::OnceLock;
 
 /// Energies in one stopping table.
 pub const GRID_POINTS: usize = 1000;
+/// Environment variable with the path of an edited SCOEF03.DAT.
+pub const SCOEF03_VARIABLE: &str = "SRIM_SCOEF03";
 
 /// SCOEF03 as binary64 cells plus the texts SR output prints.
 #[derive(Debug, Clone, PartialEq)]
@@ -35,6 +38,22 @@ impl Coefficients {
     pub fn stock() -> &'static Coefficients {
         static STOCK: OnceLock<Coefficients> = OnceLock::new();
         STOCK.get_or_init(|| Coefficients::new(&ScoefTable::stock().expect("embedded SCOEF03.DAT is valid")))
+    }
+
+    /// An edited SCOEF03.DAT: the 92 elements of the stock table with any coefficients.
+    pub fn read(path: impl AsRef<Path>) -> srim_io::Result<Coefficients> {
+        Ok(Coefficients::new(&ScoefTable::parse_edited(&std::fs::read(path)?, &ScoefTable::stock()?)?))
+    }
+
+    /// The table at `path`, or else the one that `SRIM_SCOEF03` names; `None` is the stock table.
+    pub fn selected(path: Option<&Path>) -> srim_io::Result<Option<Coefficients>> {
+        let variable = std::env::var_os(SCOEF03_VARIABLE).filter(|v| !v.is_empty());
+        let Some(path) = path.or(variable.as_deref().map(Path::new)) else { return Ok(None) };
+        let named = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
+        Coefficients::read(path).map(Some).map_err(|e| match &e {
+            srim_io::Error::Io(kind, _) => srim_io::Error::Io(*kind, named(&e)),
+            _ => srim_io::Error::Format(named(&e)),
+        })
     }
 
     /// Column `column` (1..=93) of element `z` (1..=92).
@@ -139,14 +158,23 @@ fn light_limit(z1: usize) -> f64 {
     }
 }
 
+/// `a / b` where edited coefficients can make the divisor zero.
+fn quotient(a: f64, b: f64) -> Result<f64> {
+    match (a, b) {
+        (0.0, 0.0) => Err(SrError::OVERFLOW),
+        (_, 0.0) => Err(SrError::DIVISION_BY_ZERO),
+        _ => Ok(div(a, b)),
+    }
+}
+
 /// The fitted curve of H, He and Li at `ec`, which lies between 2 and the limit.
 fn light_fit(k: &Coefficients, z1: usize, z2: usize, ec: f64) -> Result<f64> {
     let c = |j: usize| k.k(z2, 10 * z1 + j);
     let low = add(mul(pow(ec, c(4))?, c(3)), mul(pow(ec, c(2))?, c(1)));
     let low = add(mul(pow(ec, 0.5)?, c(9)), low);
     let lg = log(add(mul(ec, c(8)), div(c(7), ec)))?;
-    let high = mul(add(div(c(10), pow(ec, 0.2)?), lg), div(c(5), pow(ec, c(6))?));
-    Ok(div(mul(high, low), add(high, low)))
+    let high = mul(add(div(c(10), pow(ec, 0.2)?), lg), quotient(c(5), pow(ec, c(6))?)?);
+    quotient(mul(high, low), add(high, low))
 }
 
 /// H, He and Li projectiles (`FUN_004ef7d0`, `004eff80`, `004f0760`) from 2 keV/amu.
@@ -170,7 +198,7 @@ fn charge_factor(k: &Coefficients, z1: usize, e: f64) -> Result<f64> {
     let lg = log10(e)?;
     let x = sub(lg, c(2));
     let width = if x >= 0.0 { c(4) } else { c(3) };
-    let f = add(div(sub(1.0, c(1)), add(exponential(div(-x, width))?, 1.0)), c(1));
+    let f = add(div(sub(1.0, c(1)), add(exponential(quotient(-x, width)?)?, 1.0)), c(1));
     Ok(add(mul(exponential(-sub(add(c(2), 1.3), lg).abs())?, c(5)), f))
 }
 
@@ -245,7 +273,7 @@ impl<'a> PairStopping<'a> {
             }
         };
         self.at_30000 = Some((s, denominator));
-        Ok(div(mul(mul(bethe(k, 2, z2, e, gas)?, charge_factor(k, z1, e)?), s), denominator))
+        quotient(mul(mul(bethe(k, 2, z2, e, gas)?, charge_factor(k, z1, e)?), s), denominator)
     }
 }
 
@@ -474,7 +502,12 @@ impl StoppingTables {
 
     /// The tables of a TRIM.IN calculation with the stock coefficients.
     pub fn from_trim_input(input: &TrimInput) -> Result<Self> {
-        Self::build(Coefficients::stock(), &StoppingSetup::from_trim_input(input)?)
+        Self::from_trim_input_with(Coefficients::stock(), input)
+    }
+
+    /// The tables of a TRIM.IN calculation.
+    pub fn from_trim_input_with(k: &Coefficients, input: &TrimInput) -> Result<Self> {
+        Self::build(k, &StoppingSetup::from_trim_input(input)?)
     }
 
     /// Projectiles with tables: the ion, then the target elements in full-cascade modes.

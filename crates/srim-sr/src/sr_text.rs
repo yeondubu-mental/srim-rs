@@ -148,7 +148,9 @@ pub fn render_table(
     for (t, &f) in table.targets.iter().zip(&table.fractions) {
         // Integer times Single stays a Single.
         let percent = if table.single_fractions { single(f * 100.0)? } else { mul(f, 100.0) };
-        let mass_percent = div(mul(k.mass(t.z), percent), mass_sum);
+        // The masses come from SCOEF03.DAT. After `0 / 0` the original resumes with the next
+        // statement and prints the atomic percentage again.
+        let mass_percent = if mass_sum == 0.0 { percent } else { div(mul(k.mass(t.z), percent), mass_sum) };
         let symbol: String = k.symbol(t.z).chars().chain("  ".chars()).take(2).collect();
         o.push(format!(
             "     {symbol}{}{}{}   ",

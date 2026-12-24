@@ -302,9 +302,10 @@ pub fn select_recoils(rows: Vec<Row>, error: Option<TrimError>, skip: i32, total
     for (k, row) in rows.into_iter().enumerate() {
         let n = skip + k as i32 + 1;
         let last = k + 1 == count && out.error.is_none();
-        let outside = |v: f64, limit: f64| v < 0.0 || v > limit;
+        // As for ions, a String lies above every limit.
+        let outside = |f: Field, limit: f64| f.is_quoted() || f.value() < 0.0 || f.value() > limit;
         let known = row[0].num().is_some_and(|v| z.iter().any(|z| f64::from(*z) == v.v()));
-        let rejected = !known || outside(row[1].value(), e0) || outside(row[2].value(), total);
+        let rejected = !known || outside(row[1], e0) || outside(row[2], total);
         if rejected {
             out.omitted.push(n);
             frames += 1;

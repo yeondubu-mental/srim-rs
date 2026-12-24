@@ -1,9 +1,12 @@
 //! The `srim` command.
 
 mod bench;
+mod build;
 
 use srim_io::trimin::TrimSettings;
+use srim_sr::Coefficients;
 use srim_trim::{resume, run, run_fast, Options, Resume, Summary, Timestamp};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -15,6 +18,10 @@ srim - SRIM-2013 in pure Rust
 Usage:
   srim trim <TRIM.IN> <out_dir> [options]   ion transport (TRIM)
   srim sr <SR.IN> <out_dir> [options]       stopping and range tables (SRModule)
+  srim build trim|sr|cfg <choices.json>     TRIM.IN, SR.IN or TRIM.cfg from choices in JSON
+  srim build compounds|defaults             compounds and element data for these choices
+  srim convert-events <report> <TRIM.DAT>   atoms of TRANSMIT.txt or SPUTTER.txt as input
+  srim cfg <TRIM.cfg> [options]             settings with another recoil limit
   srim verify <reference_dir> [--threads N] compare with outputs of the original
   srim bench [--threads N]                  time Ar 100 keV into Si
 
@@ -25,7 +32,9 @@ const TRIM_HELP: &str = "\
 Usage: srim trim <TRIM.IN> <out_dir> [options]
 
 Calculates TRIM.IN and writes TRIM's files into <out_dir>, which must be empty
-or new. Calculation types 4 to 8 read TRIM.DAT beside TRIM.IN.
+or new. Calculation types 4 to 8 read TRIM.DAT beside TRIM.IN. The number of ions
+must be a positive whole number. The original calculates 2 ions for 2.5, stops with
+error 380 for 0 and does not end for a negative number; all of these are refused here.
 
 Options:
   --strict               SRIM-2013 arithmetic and file formats [default]
@@ -35,6 +44,8 @@ Options:
   --threads N            threads of --fast [default: all]; does not change results
   --write-3d             also write the seven *-3D.txt files
   --cfg <TRIM.cfg>       settings, including the limit of the recoil stack
+  --scoef03 <file>       edited SCOEF03.DAT [default: the file in SRIM_SCOEF03, or else
+                         the installed table]; --resume keeps the saved stopping powers
   --cascade-file yes|no  TRIM's question \"Would you like a file of each Cascade?\"
                          in types 6 and 8 [default: yes if TRIM.IN asks for collisions]
   --date <str>           date in file headers, YYYY-MM-DD[Thh:mm:ss] [default: now, UTC]
@@ -42,7 +53,8 @@ Options:
                          the one in its TDATA.sav; keeps previous distributions
   --write-distributions  with --resume: take the automatic finish branch and
                          write the eight distribution files
-  --previous <dir>       with --resume: output files to append to
+  --previous <dir>       with --resume: output files to append to, up to the last ion
+                         that the SRIM Restore directory holds
 
 Without --fast the output is byte for byte that of SRIM-2013.
 ";
@@ -53,15 +65,40 @@ Usage: srim sr <SR.IN> <out_dir> [options]
 Writes the table named in SR.IN into <out_dir>; an existing file is not replaced.
 
 Options:
-  --gui-report   layout of the SR.exe window instead of SRModule
-  --date <str>   calculation date, YYYY-MM-DD [default: today, UTC]
+  --gui-report      layout of the SR.exe window instead of SRModule
+  --scoef03 <file>  edited SCOEF03.DAT [default: the file in SRIM_SCOEF03, or else the
+                    installed table]
+  --date <str>      calculation date, YYYY-MM-DD [default: today, UTC]
+";
+
+const CONVERT_HELP: &str = "\
+Usage: srim convert-events <report> <TRIM.DAT>
+
+Writes the atoms of TRANSMIT.txt, SPUTTER.txt, BACKSCAT.txt or TRIMOUT.txt as the
+TRIM.DAT of a calculation of type 4 to 8; an existing file is not replaced. Only the
+header changes. An atom keeps its depth: a transmitted ion starts as deep in the new
+target as it left the old one, and TRIM omits it if the new target is not that thick.
+TRIM stops with error 62 at the first backscattered ion, because its report writes the
+sign of a negative depth apart from the digits.
+";
+
+const CFG_HELP: &str = "\
+Usage: srim cfg <TRIM.cfg> [options]
+
+Writes a settings file for `srim trim --cfg` or for the original; an existing file is
+not replaced.
+
+Options:
+  --recoil-limit N   largest number of recoils on the stack of a cascade [default: 200000]
+  --base <TRIM.cfg>  file whose other settings are kept [default: the installed one]
 ";
 
 const VERIFY_HELP: &str = "\
 Usage: srim verify <reference_dir> [--threads N]
 
 Runs every case directory (TRIM.IN or SR.IN with the files of the original) and
-compares byte for byte. Only the lines with the calculation date may differ.
+compares byte for byte. Only the lines with the calculation date may differ. A case
+can hold a part of the files; one that TRIM.IN does not ask for is an error.
 
 Options:
   --threads N    cases calculated at the same time [default: all]
@@ -126,12 +163,22 @@ impl Arguments {
         }
     }
 
+    fn coefficients(&self) -> Result<Option<Coefficients>, Failure> {
+        Ok(Coefficients::selected(self.get("--scoef03").map(Path::new))?)
+    }
+
     fn date(&self) -> Result<Timestamp, Failure> {
         match self.get("--date") {
             None => Ok(Timestamp::now_utc()),
             Some(v) => Timestamp::parse(v).ok_or_else(|| "--date must look like 2026-01-31 or 2026-01-31T12:00:00".into()),
         }
     }
+}
+
+/// Write a file that must not exist yet.
+fn create(path: &Path, bytes: &[u8]) -> Result<(), Failure> {
+    let file = std::fs::OpenOptions::new().write(true).create_new(true).open(path);
+    file.and_then(|mut f| f.write_all(bytes)).map_err(|e| format!("{}: {e}", path.display()).into())
 }
 
 fn report(s: &Summary) {
@@ -162,6 +209,7 @@ fn trim(a: Arguments) -> Result<bool, Failure> {
             Some(_) => return Err("--cascade-file takes yes or no".into()),
         },
         settings: a.get("--cfg").map(TrimSettings::read).transpose()?,
+        coefficients: a.coefficients()?,
         write_3d: a.get("--write-3d").is_some(),
     };
     let fast = a.get("--fast").is_some();
@@ -211,8 +259,41 @@ fn sr(a: Arguments) -> Result<bool, Failure> {
     // The window saves its report under the name in SR.IN too.
     let input = srim_io::trimin::SrInput::read(&a.positional[0])?;
     let name = a.get("--gui-report").map(|_| input.output_name.as_str());
-    let path = srim_sr::run(&a.positional[0], &a.positional[1], srim_sr::CalcDate::new(t.year, t.month, t.day), name)?;
+    let date = srim_sr::CalcDate::new(t.year, t.month, t.day);
+    let edited = a.coefficients()?;
+    let k = edited.as_ref().unwrap_or_else(|| Coefficients::stock());
+    let path = srim_sr::run_with(k, &a.positional[0], &a.positional[1], date, name)?;
     println!("{}", path.display());
+    Ok(true)
+}
+
+fn convert_events(a: Arguments) -> Result<bool, Failure> {
+    let (report, dat) = (&a.positional[0], &a.positional[1]);
+    let info = srim_io::event_input::convert_event_output(report, dat).map_err(|e| match e {
+        srim_io::Error::Io(_, text) => text,
+        e => format!("{}: {e}", report.display()),
+    })?;
+    let z: Vec<String> = info.atomic_numbers.iter().map(i64::to_string).collect();
+    println!(
+        "{}: {} atoms with Z = {}, up to {} eV and {} A deep",
+        dat.display(),
+        info.rows.len(),
+        z.join(", "),
+        info.max_energy_ev,
+        info.max_depth_ang
+    );
+    Ok(true)
+}
+
+fn cfg(a: Arguments) -> Result<bool, Failure> {
+    let limit = match a.get("--recoil-limit") {
+        None => srim_trim::setup::DEFAULT_RECOIL_LIMIT as i32,
+        Some(v) => v.parse().map_err(|_| "--recoil-limit needs a whole number")?,
+    };
+    let base = a.get("--base").map(|path| std::fs::read(path).map_err(|e| format!("{path}: {e}"))).transpose()?;
+    let base = base.as_deref().unwrap_or(srim_io::tables::embedded::TRIM_CFG);
+    create(&a.positional[0], &srim_io::trimin::build_trim_cfg(limit, base)?)?;
+    println!("{}", a.positional[0].display());
     Ok(true)
 }
 
@@ -220,8 +301,12 @@ fn verify(reference: &Path, threads: usize) -> Result<bool, Failure> {
     let report = srim_cli::verify(reference, threads, |o| {
         let status = match &o.error {
             Some(e) => format!("ERROR {e}"),
-            None if o.passed() => "OK".to_owned(),
-            None => format!("DIFF {}", o.different.join(" ")),
+            None if o.passed() && o.absent == 0 => "OK".to_owned(),
+            None if o.passed() => format!("OK, {} files not in the reference", o.absent),
+            None => {
+                let extra = o.unexpected.iter().map(|name| format!("{name} (not in the reference)"));
+                format!("DIFF {}", o.different.iter().cloned().chain(extra).collect::<Vec<_>>().join(" "))
+            }
         };
         println!("{:<28} {:>3} files {:>9.3} s  {status}", o.name, o.raw + o.dated, o.time.as_secs_f64());
     })?;
@@ -246,6 +331,9 @@ fn command(mut args: Vec<std::ffi::OsString>) -> Result<bool, Failure> {
     let text = match &*name {
         "trim" => TRIM_HELP,
         "sr" => SR_HELP,
+        "build" => build::HELP,
+        "convert-events" => CONVERT_HELP,
+        "cfg" => CFG_HELP,
         "verify" => VERIFY_HELP,
         "bench" => BENCH_HELP,
         "--help" | "-h" | "help" => HELP,
@@ -258,10 +346,13 @@ fn command(mut args: Vec<std::ffi::OsString>) -> Result<bool, Failure> {
     }
     match &*name {
         "trim" => {
-            let valued = ["--threads", "--cfg", "--cascade-file", "--date", "--resume", "--previous"];
+            let valued = ["--threads", "--cfg", "--scoef03", "--cascade-file", "--date", "--resume", "--previous"];
             trim(Arguments::parse(args, 2, &["--strict", "--fast", "--write-3d", "--write-distributions"], &valued)?)
         }
-        "sr" => sr(Arguments::parse(args, 2, &["--gui-report"], &["--date"])?),
+        "sr" => sr(Arguments::parse(args, 2, &["--gui-report"], &["--scoef03", "--date"])?),
+        "build" => build::build(args),
+        "convert-events" => convert_events(Arguments::parse(args, 2, &[], &[])?),
+        "cfg" => cfg(Arguments::parse(args, 1, &[], &["--recoil-limit", "--base"])?),
         "verify" => {
             let a = Arguments::parse(args, 1, &[], &["--threads"])?;
             verify(&a.positional[0], a.threads()?)

@@ -1,0 +1,32 @@
+---Stopping/Range Input Data (Number-format: Period = Decimal Point)
+---Output File Name
+"Fuzz 008.txt"
+---Ion(Z), Ion Mass(u)
+44   101.904
+---Target Data: (Solid=0,Gas=1), Density(g/cm3), Compound Corr.
+0    7.3    .9745389
+---Number of Target Elements
+ 1 
+---Target Elements: (Z), Target name, Stoich, Target Mass(u)
+43   "Technetium"   9   97
+---Output Stopping Units (1-8)
+ 1
+---Ion Energy : E-Min(keV), E-Max(keV)
+ 0    0
+6904.16
+170.4
+.02878
+0.0839228
+21
+254.9821
+0.34527
+2.7505
+34900
+7.13
+2447
+4.8527
+60
+144000
+0.206
+91
+0

@@ -18,7 +18,7 @@ pub mod srmodule;
 pub mod stopping;
 
 pub use error::{Result, SrError};
-pub use run::{report, run, RunError, SrFailure, FLUSH_BYTES};
+pub use run::{report, report_with, run, run_with, RunError, SrFailure, FLUSH_BYTES};
 pub use sr_text::CalcDate;
 pub use srmodule::{calculate, calculate_list, calculate_table, SrTable};
 pub use stopping::{Coefficients, StoppingTables};

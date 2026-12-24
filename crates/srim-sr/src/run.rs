@@ -2,7 +2,7 @@
 
 use crate::error::SrError;
 use crate::sr_text::{render_list, render_table, CalcDate};
-use crate::srmodule::{calculate, calculate_table, is_list, SrTable};
+use crate::srmodule::{calculate_table, calculate_with, is_list, SrTable};
 use crate::stopping::Coefficients;
 use srim_io::trimin::SrInput;
 use std::fmt;
@@ -38,21 +38,25 @@ impl From<SrError> for SrFailure {
 ///
 /// `gui_filename` selects the SR.exe report (`--gui-report`), range tables only.
 pub fn report(si: &SrInput, date: CalcDate, gui_filename: Option<&str>) -> Result<Vec<u8>, SrFailure> {
-    let k = Coefficients::stock();
+    report_with(Coefficients::stock(), si, date, gui_filename)
+}
+
+/// [`report`] with another SCOEF03 table.
+pub fn report_with(k: &Coefficients, si: &SrInput, date: CalcDate, gui_filename: Option<&str>) -> Result<Vec<u8>, SrFailure> {
     if gui_filename.is_some() && is_list(si) {
         return Err(SrError::Unsupported("the SR.exe report covers range tables only".into()).into());
     }
-    let result = if gui_filename.is_some() { calculate_table(k, si, true) } else { calculate(si) };
+    let result = if gui_filename.is_some() { calculate_table(k, si, true) } else { calculate_with(k, si) };
     match result {
         Ok(table) if table.list_mode => Ok(render_list(&table, k)?),
         Ok(table) => Ok(render_table(&table, k, date, gui_filename, true)?),
-        Err((error, partial)) => Err(failure(error, partial, date, gui_filename.is_some())),
+        Err((error, partial)) => Err(failure(k, error, partial, date, gui_filename.is_some())),
     }
 }
 
-fn failure(error: SrError, partial: Option<Box<SrTable>>, date: CalcDate, gui: bool) -> SrFailure {
+fn failure(k: &Coefficients, error: SrError, partial: Option<Box<SrTable>>, date: CalcDate, gui: bool) -> SrFailure {
     let mut bytes = match partial {
-        Some(table) if !gui => render_table(&table, Coefficients::stock(), date, None, false).unwrap_or_default(),
+        Some(table) if !gui => render_table(&table, k, date, None, false).unwrap_or_default(),
         _ => Vec::new(),
     };
     bytes.truncate(bytes.len() / FLUSH_BYTES * FLUSH_BYTES);
@@ -89,6 +93,17 @@ pub fn run(
     date: CalcDate,
     gui_filename: Option<&str>,
 ) -> Result<PathBuf, RunError> {
+    run_with(Coefficients::stock(), sr_in, output_dir, date, gui_filename)
+}
+
+/// [`run`] with another SCOEF03 table.
+pub fn run_with(
+    k: &Coefficients,
+    sr_in: impl AsRef<Path>,
+    output_dir: impl AsRef<Path>,
+    date: CalcDate,
+    gui_filename: Option<&str>,
+) -> Result<PathBuf, RunError> {
     let si = SrInput::read(sr_in).map_err(RunError::Input)?;
     let name = gui_filename.unwrap_or(&si.output_name);
     if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\\']) {
@@ -102,7 +117,7 @@ pub fn run(
     if path.exists() {
         return Err(RunError::Io(std::io::Error::new(std::io::ErrorKind::AlreadyExists, name.to_owned())));
     }
-    match report(&si, date, gui_filename) {
+    match report_with(k, &si, date, gui_filename) {
         Ok(bytes) => {
             write(&bytes).map_err(RunError::Io)?;
             Ok(path)

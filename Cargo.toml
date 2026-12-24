@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/srim-x87", "crates/srim-io", "crates/srim-sr", "crates/srim-trim", "crates/srim-cli"]
+members = ["crates/srim-x87", "crates/srim-io", "crates/srim-sr", "crates/srim-trim", "crates/srim-builder", "crates/srim-cli"]
 # The Python bindings need PyO3; the workspace itself has no external crates.
 exclude = ["crates/srim-py"]
 

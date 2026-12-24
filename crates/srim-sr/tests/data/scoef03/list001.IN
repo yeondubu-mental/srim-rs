@@ -1,0 +1,32 @@
+---Stopping/Range Input Data (Number-format: Period = Decimal Point)
+---Output File Name
+"Fuzz 001.txt"
+---Ion(Z), Ion Mass(u)
+11   20
+---Target Data: (Solid=0,Gas=1), Density(g/cm3), Compound Corr.
+0    3.06457    1
+---Number of Target Elements
+ 4 
+---Target Elements: (Z), Target name, Stoich, Target Mass(u)
+86   "Radon"   4.981163   222
+11   "Sodium"   .5   22.99
+25   "Manganese"   9   54.938
+35   "Bromine"   8.6396   79.904
+---Output Stopping Units (1-8)
+ 2
+---Ion Energy : E-Min(keV), E-Max(keV)
+ 0    0
+1.5742
+.01
+200000
+10190
+1300
+.0489
+4000
+31.808
+35900
+52
+0.02782
+94
+320000
+0

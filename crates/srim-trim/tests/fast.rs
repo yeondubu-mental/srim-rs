@@ -162,6 +162,34 @@ fn agrees_with_the_strict_mode() {
     compare("thin_ne_si.in", 300);
 }
 
+/// Below 1 eV an ion makes one flight, is raised to the cutoff energy and stops at its
+/// first collision, so every ion of both modes ends one atomic distance deep.
+#[test]
+fn starts_below_the_cutoff_energy() {
+    let directory = work("low");
+    for name in ["quick_ar_si.in", "full_b_layers.in", "mono_ar_cu.in"] {
+        // keV; the lowest lies below the 0.001 eV at which the stopping grid begins.
+        for energy in [1e-3, 9.9e-4, 5e-4, 1e-5, 1e-6, 2e-7] {
+            let mut input = input(name, 40, 1);
+            input.energy = srim_io::VbNum::Double(energy);
+            input.angle = 0.into();
+            input.write(directory.join("TRIM.IN")).unwrap();
+            let [strict, fast] = [false, true].map(|fast| {
+                let out = directory.join("out");
+                let trim_in = directory.join("TRIM.IN");
+                let options = Options::default();
+                let summary = if fast { run_fast(&trim_in, &out, &options, 2) } else { run(&trim_in, &out, &options) };
+                std::fs::remove_dir_all(&out).unwrap();
+                summary.unwrap_or_else(|e| panic!("{name} at {energy} keV: {e}"))
+            });
+            assert_eq!((fast.ions, fast.backscattered, fast.transmitted), (40, 0, 0), "{name} at {energy} keV");
+            assert_eq!((strict.backscattered, strict.transmitted), (0, 0), "{name} at {energy} keV");
+            assert!((fast.range[0] / strict.range[0] - 1.0).abs() < 1e-9, "{name} at {energy} keV: {:?} {:?}", fast.range, strict.range);
+        }
+    }
+    std::fs::remove_dir_all(&directory).unwrap();
+}
+
 fn files(directory: &Path) -> BTreeMap<String, Vec<u8>> {
     std::fs::read_dir(directory)
         .unwrap()

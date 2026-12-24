@@ -17,7 +17,8 @@ the plot window (`TP0.bmp` to `TP3.bmp`, empty under Wine) are not compared.
 
 `list` tests SR.IN files with single energies, `dat` calculation types 4 to 8 with a
 random TRIM.DAT, and `resume` ends a run, raises the ion total in its TDATA.sav and
-continues it with TRIMAUTO = 2. `all` is `sr` and `trim`. For `dat` and `resume` the
+continues it with TRIMAUTO = 2. `all` is `sr` and `trim`. With `--scoef03` both programs
+read another table of stopping coefficients. For `dat` and `resume` the
 calls of MsgBox that ask for a cascade file or only report something are replaced by
 their answer in the temporary copy of TRIM.exe, and a resumed run ends itself after
 its last ion as an automatic run does; nothing else in it is changed.
@@ -27,6 +28,11 @@ trace. Set SRIM_ORACLE_DISMISS to the compiled tools/dismiss_vb_error.c helper
 to close the dialog and compare all bytes. Without it, the program is killed at
 the dialog. A text file missing up to 512 trailing bytes at that point counts as
 a matching prefix, separately from complete files. Saves must match in full.
+A case that srim-rs finishes and the original does not within `--timeout` is
+reported apart: only the text it has written by then is compared, as prefixes.
+
+Needs Python 3.10 or newer (`TemporaryDirectory(ignore_cleanup_errors=True)`) and nothing
+outside the standard library.
 
 Environment: SRIM_ORACLE_PREFIX, SRIM_ORACLE_WINE (directory of `wine` and
 `wineserver`), SRIM_ORACLE_LIBS, SRIM_BIN.
@@ -234,6 +240,29 @@ def whole(data, d):
                       data.decode('latin-1')).encode('latin-1')
 
 
+def scoef03(d):
+    """The installed SCOEF03.DAT with other numbers in every row, written in various ways."""
+    def text(v):
+        if abs(v) >= 1 and d.yes(.15):
+            return str(round(v))
+        return d.pick(['{:.8E}', '{:.10g}', '{:.17g}', '{:.12g}']).format(v).replace('0.', '.', d.yes(.5) and abs(v) < 1)
+    rows = []
+    for row in (ROOT / 'crates/srim-io/data/SCOEF03.DAT').read_text('latin-1').splitlines():
+        names, numbers = re.fullmatch(r'("[^"]*" *"[^"]*") *(.*)', row).groups()
+        numbers = [0, *map(float, numbers.split())]
+        out = numbers[1:2]
+        for column in range(2, 94):
+            # The coefficients of a polynomial cancel, so that they get one factor and all digits.
+            polynomial = 41 <= column <= 66 or 70 <= column <= 88
+            if column in (41, 54, 70, 81) or not polynomial:
+                exponent = 11 <= column <= 40 and column % 10 in (2, 4, 6)
+                factor = d.u(.97, 1.03) if exponent else d.u(.9, 1.1)
+            v = numbers[column] * factor
+            out.append(f'{v:.10E}' if polynomial else text(v))
+        rows.append(f'{names} {int(out[0])} ' + ' '.join(out[1:]))
+    return ('\r\n'.join(rows) + '\r\n').encode('latin-1')
+
+
 def edited(data, line, change):
     """`data` with `change` applied to the fields of one line, counted from 1."""
     lines = data.decode('latin-1').split('\r\n')
@@ -425,9 +454,14 @@ def rust(arguments, output):
 
 
 def compare(result, native, ours):
-    killed = result['original'].isdigit() and not DISMISS
-    result['buffered'] = 0
+    killed = result['original'] == 'loop' or result['original'].isdigit() and not DISMISS
+    # The time limit ends slow programs as well as endless loops. If srim-rs finishes, the
+    # text that the original has written by then must be the beginning of the same files.
+    result['unfinished'] = result['original'] == 'loop' and result['srim-rs'] == 'ok'
     native, ours = ({k.lower(): (k, v) for k, v in side.items()} for side in (native, ours))
+    if result['unfinished']:
+        native = {k: v for k, v in native.items() if not k.endswith('.sav')}
+        ours = {k: v for k, v in ours.items() if k in native}
     for key in sorted(native.keys() | ours.keys()):
         kind = 'sav' if key.endswith('.sav') else 'txt'
         if key not in native or key not in ours:
@@ -441,7 +475,7 @@ def compare(result, native, ours):
             result['raw'] += 1
         elif kind == 'txt' and masked(a) == masked(b):
             result['dated'] += 1
-        elif (kind == 'txt' and killed and 0 < len(b) - len(a) <= 512
+        elif (kind == 'txt' and killed and 0 < len(b) - len(a) <= (len(b) if result['unfinished'] else 512)
               and masked(a) == masked(b[:len(a)])):
             result['buffered'] += 1
         else:
@@ -452,16 +486,26 @@ def compare(result, native, ours):
                 result['bad'].append(f'{name}: ' + first_difference(masked(a), masked(b)))
 
 
-def sr_case(oracle, data, work, result):
+def edited_table(work, table, installed):
+    """Give both programs another SCOEF03.DAT; the option of srim-rs."""
+    if table is None:
+        return []
+    for file in (installed, work / 'SCOEF03.DAT'):
+        file.write_bytes(table)
+    return ['--scoef03', work / 'SCOEF03.DAT']
+
+
+def sr_case(oracle, data, table, work, result):
     module = oracle.std / 'SR Module'
     oracle.reset('SR Module')
+    options = edited_table(work, table, module / 'SCOEF03.dat')
     before = set(module.iterdir())
     (module / 'SR.IN').write_bytes(data)
     (work / 'SR.IN').write_bytes(data)
     today = date.today().isoformat()
     result['original'] = oracle.run(module, 'SRModule.exe', SR_TIMEOUT)
     native = {f.name: f.read_bytes() for f in module.iterdir() if f not in before}
-    result['srim-rs'], ours = rust(['sr', work / 'SR.IN', work / 'out', '--date', today], work / 'out')
+    result['srim-rs'], ours = rust(['sr', work / 'SR.IN', work / 'out', '--date', today, *options], work / 'out')
     return native, ours
 
 
@@ -474,20 +518,20 @@ def trim_files(oracle, before):
     return files
 
 
-def trim_case(oracle, data, work, result):
+def trim_case(oracle, data, table, work, result):
     """`data`: TRIM.IN; or TRIM.IN and TRIM.DAT; or these and the ion total after resuming."""
     data, dat, total = (data, None, None) if isinstance(data, bytes) else (*data, None)[:3]
     today = date.today().isoformat()
     oracle.reset('.')
     std = oracle.std
-    options = []
+    options = edited_table(work, table, std / 'Data/SCOEF03.DAT')
     if dat is not None or total is not None:
         mode = int(data.split(b'\r\n')[4].split()[0])
         answers = zlib.crc32(data + (dat or b''))
         yes = bool(answers & 1)
         answer_boxes(std / 'TRIM.exe', yes, answers & 2)
         if mode in (6, 8):
-            options = ['--cascade-file', 'yes' if yes else 'no']
+            options += ['--cascade-file', 'yes' if yes else 'no']
     if dat is not None:
         for f in std.iterdir():
             if f.name.lower() == 'trim.dat':
@@ -533,8 +577,8 @@ def input_files(kind, data):
     return {k: v for k, v in files.items() if v is not None}
 
 
-def run_cases(cases, jobs, keep):
-    """cases: (kind, name, input bytes)."""
+def run_cases(cases, jobs, keep, table=None):
+    """cases: (kind, name, input bytes); `table`: another SCOEF03.DAT for both programs."""
     results, pool = [], queue.Queue()
     with tempfile.TemporaryDirectory(prefix='srim-fuzz-', ignore_cleanup_errors=True) as scratch:
         oracles = []
@@ -545,18 +589,20 @@ def run_cases(cases, jobs, keep):
 
             def one(case):
                 kind, name, data = case
-                result = {'kind': kind, 'name': name, 'txt': 0, 'sav': 0, 'raw': 0, 'dated': 0, 'buffered': 0, 'bad': []}
+                result = {'kind': kind, 'name': name, 'txt': 0, 'sav': 0, 'raw': 0, 'dated': 0, 'buffered': 0,
+                          'unfinished': False, 'bad': []}
                 oracle = pool.get()
                 start = time.monotonic()
                 try:
                     with tempfile.TemporaryDirectory(prefix='case-', dir=scratch) as work:
-                        native, ours = (sr_case if kind in ('sr', 'list') else trim_case)(oracle, data, Path(work), result)
+                        run = sr_case if kind in ('sr', 'list') else trim_case
+                        native, ours = run(oracle, data, table, Path(work), result)
                         for folder in ('restore', 'previous') if keep else ():
                             if (Path(work) / folder).exists():
                                 shutil.copytree(Path(work) / folder, keep / name / folder)
-                    if result['original'] != result['srim-rs']:
-                        result['bad'].append(f"outcome: original {result['original']}, srim-rs {result['srim-rs']}")
                     compare(result, native, ours)
+                    if result['original'] != result['srim-rs'] and not result['unfinished']:
+                        result['bad'].insert(0, f"outcome: original {result['original']}, srim-rs {result['srim-rs']}")
                     if keep:
                         for side, files in [('original', native), ('srim-rs', ours), ('.', input_files(kind, data))]:
                             for file, content in files.items():
@@ -568,7 +614,8 @@ def run_cases(cases, jobs, keep):
                 finally:
                     pool.put(oracle)
                 result['seconds'] = round(time.monotonic() - start, 2)
-                print(f"{'DIFF' if result['bad'] else 'ok  '} {name:<9} outcome={result.get('original')} "
+                print(f"{'DIFF' if result['bad'] else 'SLOW' if result['unfinished'] else 'ok  '} {name:<9} "
+                      f"outcome={'time limit' if result['unfinished'] else result.get('original')} "
                       f"files={result['txt']}+{result['sav']} {result['seconds']}s", *result['bad'], sep='\n       ' if result['bad'] else ' ', flush=True)
                 return result
             with ThreadPoolExecutor(len(oracles)) as threads:
@@ -580,14 +627,16 @@ def run_cases(cases, jobs, keep):
 
 
 def summary(kind, results, seconds):
-    good = [r for r in results if not r['bad']]
-    failed_alike = sum(r['original'] != 'ok' for r in good)
+    bad = sum(bool(r['bad']) for r in results)
+    slow = sum(r['unfinished'] and not r['bad'] for r in results)
+    failed_alike = sum(r['original'] != 'ok' and not r['bad'] and not r['unfinished'] for r in results)
     total = lambda k: sum(r[k] for r in results)
-    print(f"{kind}: {len(results)} cases, {len(good) - failed_alike} matched, {failed_alike} stopped identically, "
-          f"{len(results) - len(good)} mismatched; {total('txt')} tables/txt + {total('sav')} sav files compared "
+    print(f"{kind}: {len(results)} cases, {len(results) - bad - slow - failed_alike} matched, {failed_alike} stopped identically, "
+          f"{slow} not finished by the original in time, {bad} mismatched; "
+          f"{total('txt')} tables/txt + {total('sav')} sav files compared "
           f"({total('raw')} raw-identical, {total('dated')} but for the date, "
-          f"{total('buffered')} matching prefixes at VB errors), {seconds:.1f} s")
-    return len(good) == len(results)
+          f"{total('buffered')} matching prefixes), {seconds:.1f} s")
+    return not bad and not slow
 
 
 KINDS = {'sr': (sr_input, 100), 'trim': (trim_input, 40), 'list': (lambda seed, n: sr_input(seed, n, 'list'), 20),
@@ -602,6 +651,8 @@ def main():
     p.add_argument('--count', type=int, help='cases per kind [default: 100 SR, 40 TRIM, 20 of the others]')
     p.add_argument('--case', type=int, nargs='+', help='only these case numbers')
     p.add_argument('--whole', action='store_true', help='write most numbers of TRIM.IN and SR.IN as whole numbers')
+    p.add_argument('--scoef03', type=Path, nargs='?', const=Path(), metavar='FILE',
+                   help='SCOEF03.DAT for both programs [without FILE: the installed one with other numbers, drawn from the seed]')
     p.add_argument('--jobs', type=int, default=4, help='oracle prefixes used at the same time')
     p.add_argument('--timeout', type=float, help='seconds per run of TRIM.exe [default: 900]')
     p.add_argument('--keep', type=Path, help='new directory for the inputs and outputs of both programs')
@@ -637,10 +688,16 @@ def main():
             for file, content in input_files(kind, data).items():
                 (a.keep / name / file).write_bytes(content)
         return 0
+    table = None
+    if a.scoef03:
+        table = scoef03(Dice('scoef03', a.seed)) if a.scoef03 == Path() else a.scoef03.read_bytes()
+        if a.keep:
+            a.keep.mkdir(parents=True, exist_ok=True)
+            (a.keep / 'SCOEF03.DAT').write_bytes(table)
     passed, everything, lines = True, [], []
     for kind, cases in batches.items():
         start = time.monotonic()
-        results = run_cases(cases, a.jobs, a.keep)
+        results = run_cases(cases, a.jobs, a.keep, table)
         everything += results
         lines.append((kind, results, time.monotonic() - start))
     for line in lines:

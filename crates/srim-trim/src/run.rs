@@ -2,17 +2,19 @@
 
 use crate::dat;
 use crate::engine::{Engine, Fate, Start};
-use crate::error::{Result, TrimError, INVALID_CALL, SUBSCRIPT};
+use crate::error::{Result, TrimError, INVALID_CALL, OVERFLOW, SUBSCRIPT};
 use crate::num::Num;
 use crate::output::{Output, Timestamp};
 use crate::output3d;
+use crate::previous::cut_to_checkpoint;
 use crate::rng::Rng;
 use crate::setup::{DatSource, Setup, DEFAULT_RECOIL_LIMIT, STOP_ENERGY};
-use crate::tally::Events;
+use crate::tally::{Events, Statistics};
 use srim_io::checkpoint::{find_file, InputItem, RestoreArrays, Tally, Tdata, TdataElement, TdataLayer, TdataState, UiTail};
 use srim_io::trim_output::{DistributionState, RunTotals};
 use srim_io::trimin::{TrimInput, TrimSettings};
 use srim_io::VbNum;
+use srim_sr::Coefficients;
 use srim_x87::raw::{add, div, mul, sub};
 use std::path::Path;
 
@@ -37,13 +39,23 @@ pub struct Options {
     pub cascade_file: Option<bool>,
     /// TRIM.cfg; the installed defaults otherwise.
     pub settings: Option<TrimSettings>,
+    /// SCOEF03.DAT; the installed table otherwise. A resumed run keeps the stopping
+    /// powers of its `SRIM Restore`.
+    pub coefficients: Option<Coefficients>,
     /// Also write the seven `*-3D.txt` files.
     pub write_3d: bool,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Options { date: Timestamp::now_utc(), cascade_file: None, settings: None, write_3d: false }
+        Options { date: Timestamp::now_utc(), cascade_file: None, settings: None, coefficients: None, write_3d: false }
+    }
+}
+
+impl Options {
+    pub(crate) fn setup(&self, input: &TrimInput, dat: Option<DatSource>) -> Result<Setup> {
+        let recoil_limit = self.settings.as_ref().map_or(DEFAULT_RECOIL_LIMIT, |s| s.recoil_limit.as_f64());
+        Setup::new(input, dat, recoil_limit, self.coefficients.as_ref().unwrap_or_else(|| Coefficients::stock()))
     }
 }
 
@@ -85,10 +97,9 @@ fn collision_levels(input: &TrimInput, answer: Option<bool>) -> Result<(i32, i32
     })
 }
 
-pub(crate) fn recoil_limit(settings: Option<&TrimSettings>) -> f64 {
-    settings.map_or(DEFAULT_RECOIL_LIMIT, |s| s.recoil_limit.as_f64())
-}
-
+/// The number of ions, a positive whole number. The original calculates 2 ions for 2.5,
+/// shows run-time error 380 for 0 and runs without end for a negative number. Such a
+/// count is most likely a mistake in TRIM.IN, so it is refused before any file is made.
 pub(crate) fn ion_count(v: VbNum) -> Result<i32> {
     let n = v.as_f64();
     if n >= 1.0 && n.fract() == 0.0 && n <= f64::from(i32::MAX) {
@@ -116,7 +127,7 @@ struct Resumed {
     direction: [Option<InputItem>; 4],
     ion: [Option<InputItem>; 8],
     previous_x: Option<VbNum>,
-    last_energy: f64,
+    averages: Statistics,
 }
 
 fn number(v: Num) -> Option<InputItem> {
@@ -124,8 +135,19 @@ fn number(v: Num) -> Option<InputItem> {
 }
 
 impl Saver<'_> {
-    /// `SRIM Restore` after ion `current`.
-    fn save(&mut self, directory: &Path, engine: &Engine, current: i32, total: i32, dat_cursor: i32) -> Result<()> {
+    /// The averages in the files after ion `current`. TRIM calculates them (0x45a200) after
+    /// every ion and while it loads `SRIM Restore`, but not when it writes: a resumed run
+    /// without a new ion still files those of the loaded state.
+    fn averages(&self, engine: &Engine, current: i32) -> Result<Statistics> {
+        match (&engine.last, &self.resumed) {
+            (None, Some(r)) => Ok(r.averages),
+            _ => engine.events.statistics(Num::Int(current.into())),
+        }
+    }
+
+    /// `SRIM Restore` after ion `current`, whose rows are on disk before it.
+    fn save(&mut self, directory: &Path, engine: &mut Engine, current: i32, total: i32, dat_cursor: i32) -> Result<()> {
+        engine.events.out.flush()?;
         let (setup, events, input) = (engine.setup, &engine.events, self.input);
         std::fs::create_dir_all(directory)?;
         let mut tail = match &self.resumed {
@@ -144,13 +166,12 @@ impl Saver<'_> {
             tail.apply_resume()?;
         }
         tail.apply_plot_type(input.plot_type, self.resumed.is_none())?;
-        // The plot axis calls Log(span - 1) before the last line and the arrays.
-        let bad_axis = (setup.xmax - setup.xmin).v() <= 1.0;
+        // The plot axis comes before the last line and the arrays.
+        let bad_axis = bad_axis(setup);
         if bad_axis {
             tail.truncate_for_axis_error();
         }
 
-        let mut ions = Num::Int(current.into());
         let (ion, previous_x) = match (&engine.last, &self.resumed) {
             (Some(last), resumed) => {
                 let mut ion = [last.e, last.at[0], last.at[1], last.at[2]].map(number).to_vec();
@@ -170,14 +191,10 @@ impl Saver<'_> {
                 }
                 (ion.try_into().unwrap_or_default(), previous.and_then(Num::print))
             }
-            (None, Some(r)) => {
-                // Without a new ion the statistics use the count less the energy left.
-                ions = Num::R8(sub(current.into(), div(div(r.last_energy, 1000.0), input.energy.as_f64())));
-                (r.ion.clone(), r.previous_x)
-            }
+            (None, Some(r)) => (r.ion.clone(), r.previous_x),
             (None, None) => ([const { None }; 8], None),
         };
-        let stats = events.statistics(ions)?;
+        let stats = self.averages(engine, current)?;
         let print = |v: Num| v.print();
         let single = |v: Num| v.print().unwrap_or(VbNum::Int(0));
         let append = |v: i32| if self.resumed.is_some() && v == 1 { 2 } else { v };
@@ -264,6 +281,11 @@ impl Saver<'_> {
     }
 }
 
+/// TRIM's plot axes call `Log(span - 1)`: run-time error 5 for a window of 1 A or less.
+fn bad_axis(setup: &Setup) -> bool {
+    (setup.xmax - setup.xmin).v() <= 1.0
+}
+
 /// Horizontal position of the last ion in TRIM's collision plot, 200 units wide:
 /// the depth in the plots 0 to 2, z in the plot 3, which the plot 4 draws last.
 fn plot_x(setup: &Setup, plot: i32, x: f64, z: f64) -> Num {
@@ -273,10 +295,16 @@ fn plot_x(setup: &Setup, plot: i32, x: f64, z: f64) -> Num {
     Num::R8(if plot < 3 { add(0.0, mul(scale, sub(x, xmin))) } else { add(100.0, mul(scale, z)) })
 }
 
-pub(crate) fn summary(e: &Events, ions: i32, random_numbers: u64, omitted_rows: usize, stack_limit_reached: bool) -> Result<Summary> {
-    let s = e.statistics(Num::Int(ions.into()))?;
+pub(crate) fn summary(
+    e: &Events,
+    s: &Statistics,
+    ions: i32,
+    random_numbers: u64,
+    omitted_rows: usize,
+    stack_limit_reached: bool,
+) -> Summary {
     let per_ion = |v: Num| (v / e.inverse).v() / f64::from(ions);
-    Ok(Summary {
+    Summary {
         ions,
         backscattered: e.backscattered,
         transmitted: e.transmitted,
@@ -289,23 +317,23 @@ pub(crate) fn summary(e: &Events, ions: i32, random_numbers: u64, omitted_rows: 
         random_numbers,
         omitted_rows,
         stack_limit_reached,
-    })
+    }
 }
 
-fn strict_summary(engine: &Engine, ions: i32) -> Result<Summary> {
+fn strict_summary(engine: &Engine, averages: &Statistics, ions: i32) -> Summary {
     let omitted = engine.setup.dat.as_ref().map_or(0, |d| d.omitted.len());
-    summary(&engine.events, ions, engine.rng.calls, omitted, engine.stack_limit_reached)
+    summary(&engine.events, averages, ions, engine.rng.calls, omitted, engine.stack_limit_reached)
 }
 
 /// The state behind the distribution files.
 pub(crate) fn distributions<'e>(
     input: &TrimInput,
     events: &'e Events,
+    stats: &Statistics,
     ions: i32,
     last_energy: Num,
     dat_title: Option<&str>,
 ) -> Result<DistributionState<'e>> {
-    let stats = events.statistics(Num::Int(ions.into()))?;
     let totals = RunTotals {
         completed: ions,
         last_energy: last_energy.to_variant(),
@@ -345,7 +373,7 @@ pub fn run(trim_in: impl AsRef<Path>, output_dir: impl AsRef<Path>, options: &Op
     let requested = ion_count(input.number_ions)?;
     let dat = if input.cascade >= 4 { Some(read(&trim_in.with_file_name("TRIM.DAT"))?) } else { None };
     let source = dat.as_deref().map(|bytes| DatSource { bytes, skip: 0 });
-    let mut setup = Setup::new(&input, source, recoil_limit(options.settings.as_ref()))?;
+    let mut setup = options.setup(&input, source)?;
     let first_eof = setup.first_eof();
     let title = dat.as_deref().map(dat::title);
 
@@ -365,28 +393,34 @@ pub fn run(trim_in: impl AsRef<Path>, output_dir: impl AsRef<Path>, options: &Op
     };
     let result = (|| {
         engine.events.out.start(&writer_input, &setup)?;
+        // A collision plot on the screen draws its axis before the first ion.
+        if (0..=4).contains(&input.plot_type) && bad_axis(&setup) {
+            return Err(INVALID_CALL);
+        }
         let restore = output_dir.join(RESTORE_DIRECTORY);
         let ions = setup.dat.as_ref().map_or(requested, |d| d.rows.len() as i32);
         for ion in 1..=ions {
             let k = ion as usize - 1;
             let rejected = ion == ions && setup.dat.as_ref().is_some_and(|d| d.rejected_last);
-            engine.ion(ion, setup.dat.as_ref().map(|d| &d.rows[k]), Start { first_eof, replay_sine: None, rejected })?;
+            let dat_row = setup.dat.as_ref().map_or(0, |d| d.sources[k]);
+            engine.ion(ion, setup.dat.as_ref().map(|d| &d.rows[k]), Start { first_eof, replay_sine: None, rejected, dat_row })?;
             if ion % input.autosave_interval() == 0 {
                 let (total, cursor) = setup.dat.as_ref().map_or((ions, 0), |d| (DAT_TOTAL, d.sources[k]));
-                saver.save(&restore, &engine, ion, total, cursor)?;
+                saver.save(&restore, &mut engine, ion, total, cursor)?;
             }
         }
         if let Some(e) = setup.dat.as_ref().and_then(|d| d.error.clone()) {
             return Err(e);
         }
-        saver.save(&restore, &engine, ions, ions, setup.dat_rows)?;
+        saver.save(&restore, &mut engine, ions, ions, setup.dat_rows)?;
+        let averages = saver.averages(&engine, ions)?;
         let last_energy = engine.last.map_or(Num::R8(0.0), |l| l.e);
-        let state = distributions(&writer_input, &engine.events, ions, last_energy, title.as_deref())?;
+        let state = distributions(&writer_input, &engine.events, &averages, ions, last_energy, title.as_deref())?;
         state.write_all(output_dir)?;
         if options.write_3d {
             output3d::write(&state, output_dir)?;
         }
-        strict_summary(&engine, ions)
+        Ok(strict_summary(&engine, &averages, ions))
     })();
     engine.events.out.finish()?;
     result
@@ -399,7 +433,8 @@ pub struct Resume<'a> {
     pub trim_in: Option<&'a Path>,
     /// The TRIM.DAT file of the original run.
     pub trim_dat: Option<&'a Path>,
-    /// Directory whose output files the run continues.
+    /// Directory whose output files the run continues. Rows of ions after the
+    /// checkpoint, which an interrupted run leaves, are not taken over.
     pub previous_outputs: Option<&'a Path>,
 }
 
@@ -454,6 +489,13 @@ fn resume_inner(
     };
     let mut input = TrimInput::parse(&trimin)?;
     let tdata = Tdata::read(restore_dir)?;
+    if tdata.current > tdata.total {
+        // 0x434206: TRIM shows this in a box and writes nothing.
+        return Err(TrimError::input(format!(
+            "the saved calculation is complete ({} ions); to go on, raise the total number of ions in TDATA.sav",
+            tdata.current
+        )));
+    }
     tdata.apply_to(&mut input)?;
     let (rows, opened) = collision_levels(&input, options.cascade_file)?;
     input.file_collisions = opened;
@@ -463,7 +505,7 @@ fn resume_inner(
         _ => None,
     };
     let source = dat.as_deref().map(|bytes| DatSource { bytes, skip: tdata.dat_cursor.unwrap_or(0) });
-    let mut setup = Setup::new(&input, source, recoil_limit(options.settings.as_ref()))?;
+    let mut setup = options.setup(&input, source)?;
     let title = dat.as_deref().map(dat::title);
 
     let mut ion: [Option<InputItem>; 8] = Default::default();
@@ -482,8 +524,7 @@ fn resume_inner(
     let advance = i32::from(last_energy <= tdata.lowest_energy.as_f64())
         + i32::from(x < setup.xmin)
         + i32::from(x >= Num::R8(setup.total));
-    let overflow = TrimError::Runtime(6, "Overflow");
-    let start_ion = tdata.current.checked_add(advance).ok_or(overflow.clone())?;
+    let start_ion = tdata.current.checked_add(advance).ok_or(OVERFLOW)?;
     let mut ions = tdata.total;
     let mut start = Start::default();
     let saved_row = || -> Result<dat::Row> {
@@ -496,13 +537,13 @@ fn resume_inner(
     };
     let mut continued = None;
     if let Some(d) = &mut setup.dat {
-        ions = (start_ion - 1).checked_add(d.rows.len() as i32).ok_or(overflow.clone())?;
+        ions = (start_ion - 1).checked_add(d.rows.len() as i32).ok_or(OVERFLOW)?;
         if d.rows.is_empty() && d.error.is_none() && !setup.mode.is_pka() {
             // At the end of the file TRIM repeats an ion from the rounded saved state.
             d.rows.push(saved_row()?);
             d.sources.push(tdata.dat_cursor.unwrap_or(0));
             start.replay_sine = Some(value(7).map_or(0.0, VbNum::as_f64));
-            ions = ions.checked_add(1).ok_or(overflow)?;
+            ions = ions.checked_add(1).ok_or(OVERFLOW)?;
         }
     } else if advance == 0 {
         continued = Some(saved_row()?);
@@ -514,7 +555,9 @@ fn resume_inner(
         for name in OUTPUT_FILES {
             let file = previous.join(name);
             if file.is_file() {
-                std::fs::copy(file, output_dir.join(name))?;
+                let copy = output_dir.join(name);
+                std::fs::copy(file, &copy)?;
+                cut_to_checkpoint(&copy, name, &tdata)?;
             }
         }
     }
@@ -531,6 +574,9 @@ fn resume_inner(
     let out = Output::new(output_dir, &input, &setup, options.date, title.as_deref(), true)?;
     let mut events = Events::new(&setup, out, rows);
     load(&mut events, &tdata, &saved, &setup)?;
+    // 0x454deb: the averages of the loaded state, with the saved ion counted by the energy it has lost.
+    let left = div(div(last_energy, 1000.0), input.energy.as_f64());
+    let averages = events.statistics(Num::R8(sub(tdata.current.into(), left)))?;
     let mut engine = Engine::new(&setup, Rng::new(tdata.seeds.0, tdata.seeds.1), events, 0.0)?;
     let mut tail = tdata.ui_tail.clone();
     tail.apply_plot_type(0, false)?;
@@ -545,7 +591,7 @@ fn resume_inner(
             ed_min: tdata.ed_min,
             direction: [ion[4].clone(), ion[5].clone(), ion[6].clone(), ion[7].clone()],
             previous_x: tdata.previous_x,
-            last_energy,
+            averages,
             ion,
         }),
         saves: 0,
@@ -558,24 +604,29 @@ fn resume_inner(
         for ion in start_ion..=ions {
             let k = (ion - start_ion) as usize;
             start.rejected = ion == ions && setup.dat.as_ref().is_some_and(|d| d.rejected_last);
+            start.dat_row = setup.dat.as_ref().map_or(0, |d| d.sources[k]);
             engine.ion(ion, setup.dat.as_ref().map(|d| &d.rows[k]).or(continued.as_ref()), start)?;
             continued = None;
             start.replay_sine = None;
             if ion % input.autosave_interval() == 0 {
                 let (total, cursor) = setup.dat.as_ref().map_or((ions, 0), |d| (DAT_TOTAL, d.sources[k]));
-                saver.save(&saved, &engine, ion, total, cursor)?;
+                saver.save(&saved, &mut engine, ion, total, cursor)?;
             }
         }
         if let Some(e) = setup.dat.as_ref().and_then(|d| d.error.clone()) {
             return Err(e);
         }
-        saver.save(&saved, &engine, ions, ions, setup.dat_rows)?;
+        // 0x438980: the ion number one below the next, which a saved ion that is counted
+        // twice takes past the total.
+        let current = ions.max(start_ion - 1);
+        saver.save(&saved, &mut engine, current, ions, setup.dat_rows)?;
+        let averages = saver.averages(&engine, current)?;
         if write_distributions || options.write_3d {
             let last_energy = engine.last.map_or(Num::R8(last_energy), |l| l.e);
             // Only a new COLLISON.txt sets the title; one that is continued does not.
             let mut writer_input = input.clone();
             writer_input.file_collisions *= i32::from(setup.mode.is_pka());
-            let state = distributions(&writer_input, &engine.events, ions, last_energy, title.as_deref())?;
+            let state = distributions(&writer_input, &engine.events, &averages, current, last_energy, title.as_deref())?;
             if write_distributions {
                 state.write_all(output_dir)?;
             }
@@ -583,7 +634,7 @@ fn resume_inner(
                 output3d::write(&state, output_dir)?;
             }
         }
-        strict_summary(&engine, ions)
+        Ok(strict_summary(&engine, &averages, current))
     })();
     engine.events.out.finish()?;
     result

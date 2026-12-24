@@ -1,8 +1,9 @@
 //! Complete output files of the original SRModule.exe, SR.exe and TRIM.exe.
 
 use srim_io::sha256_hex;
+use srim_io::tables::ScoefTable;
 use srim_io::trimin::{SrInput, TrimInput};
-use srim_sr::{report, CalcDate, SrError, StoppingTables};
+use srim_sr::{report, report_with, CalcDate, Coefficients, SrError, SrFailure, StoppingTables};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -62,21 +63,21 @@ impl Case {
     }
 }
 
+/// `ok`, `loop`, the number of the run-time error or another message; and the file.
+fn outcome(result: Result<Vec<u8>, SrFailure>) -> (String, Vec<u8>) {
+    match result {
+        Ok(bytes) => ("ok".into(), bytes),
+        Err(SrFailure { error: SrError::NonTermination, partial }) => ("loop".into(), partial),
+        Err(f) => (f.error.code().map_or(f.error.to_string(), |c| c.to_string()), f.partial),
+    }
+}
+
 #[test]
 fn every_original_sr_file() {
     let mut passed: BTreeMap<String, usize> = BTreeMap::new();
     let mut bad = Vec::new();
     for case in Case::all() {
-        let (outcome, bytes) = match report(&case.input(), case.original_date(), case.gui.as_deref()) {
-            Ok(b) => ("ok".to_string(), b),
-            Err(f) => {
-                let code = match &f.error {
-                    SrError::NonTermination => "loop".into(),
-                    e => e.code().map_or(e.to_string(), |c| c.to_string()),
-                };
-                (code, f.partial)
-            }
-        };
+        let (outcome, bytes) = outcome(report(&case.input(), case.original_date(), case.gui.as_deref()));
         let want = case.expected();
         if outcome == case.outcome && bytes == want {
             *passed.entry(case.group().into()).or_default() += 1;
@@ -106,18 +107,70 @@ fn fuzz_tables_and_flushed_loop_prefix() {
         let mut fields = line.split('\t');
         let name = fields.next().unwrap();
         let input = SrInput::read(dir.join(format!("{name}.IN"))).unwrap();
-        let result = report(&input, CalcDate::new(2026, 12, 24), None);
-        let bytes = match fields.next().unwrap() {
-            "ok" => result.unwrap(),
-            "loop" => {
-                let failure = result.unwrap_err();
-                assert_eq!(failure.error, SrError::NonTermination);
-                failure.partial
-            }
-            code => panic!("unexpected outcome {code}"),
-        };
-        assert_eq!(sha256_hex(&bytes), fields.next().unwrap(), "{name}");
+        let (outcome, bytes) = outcome(report(&input, CalcDate::new(2026, 12, 24), None));
+        assert_eq!((outcome.as_str(), sha256_hex(&bytes).as_str()), (fields.next().unwrap(), fields.next().unwrap()), "{name}");
     }
+}
+
+/// Tables and lists of the original with an edited SCOEF03.DAT, made by
+/// `fuzz_oracle.py sr|list --scoef03 --seed 8`.
+#[test]
+fn edited_stopping_coefficients() {
+    let dir = data().join("scoef03");
+    let k = Coefficients::read(dir.join("SCOEF03.DAT")).unwrap();
+    let date = CalcDate::new(2026, 12, 24);
+    let cases = std::fs::read_to_string(dir.join("cases.tsv")).unwrap();
+    assert_eq!(cases.lines().count(), 24 + 10);
+    for line in cases.lines() {
+        let [name, want, hash] = line.split('\t').collect::<Vec<_>>()[..] else { panic!("{line}") };
+        let input = SrInput::read(dir.join(format!("{name}.IN"))).unwrap();
+        let (got, bytes) = outcome(report_with(&k, &input, date, None));
+        assert_eq!((got.as_str(), sha256_hex(&bytes).as_str()), (want, hash), "{name}");
+        if name == "sr020" {
+            // The stopping of phosphorus is negative for Cl of 140 to 180 keV, but that of
+            // the whole target never is. The original stops before it writes anything.
+            assert_eq!((want, bytes.len()), ("11", 0));
+            assert!(report(&input, date, None).is_ok());
+        }
+    }
+}
+
+/// What single cells of SCOEF03.DAT do to the original, as (element, column, value).
+#[test]
+fn degenerate_stopping_coefficients() {
+    let input = SrInput::read(data().join("reference/B_SR_H_Si/SR.IN")).unwrap();
+    let calculate = |ion: (i32, f64), emax: i32, cells: &[(usize, usize, i32)]| {
+        let mut table = ScoefTable::stock().unwrap();
+        for &(z, column, value) in cells {
+            table.rows[z - 1].coefficients[column - 1] = value.into();
+        }
+        let mut input = input.clone();
+        (input.ion_z, input.ion_mass) = (ion.0.into(), srim_io::VbNum::Double(ion.1));
+        (input.emin, input.emax) = (1.into(), emax.into());
+        if emax == 0 {
+            (input.emin, input.energies) = (0.into(), vec![20.into(), 3000.into()]);
+        }
+        outcome(report_with(&Coefficients::new(&table), &input, CalcDate::new(2026, 12, 24), None))
+    };
+    let (he, be, cl) = ((2, 4.003), (4, 9.012), (17, 34.969));
+    let ion: Vec<_> = (41..=53).map(|column| (17, column, 0)).collect();
+    let fit: Vec<_> = (21..=30).map(|column| (14, column, i32::from(column == 28))).collect();
+    for (what, (outcome, bytes), want) in [
+        ("Log(0)", calculate(cl, 1000, &[(14, 27, 0), (14, 28, 0)]), "5"),
+        ("Log(-E)", calculate(cl, 1000, &[(14, 28, -1)]), "5"),
+        ("Log(ionization potential 0)", calculate(he, 20000, &[(14, 67, 0)]), "5"),
+        ("0 / 0", calculate(cl, 1000, &fit), "6"),
+        ("E ^ 400", calculate(cl, 1000, &[(14, 22, 400)]), "6"),
+        ("negative stopping", calculate(he, 1000, &[(14, 30, -9)]), "11"),
+        ("E / 0 for no stopping", calculate(cl, 1000, &ion), "11"),
+        ("x / 0 in the effective charge", calculate(be, 400000, &[(4, 91, 0), (4, 92, 0)]), "11"),
+    ] {
+        assert_eq!((outcome.as_str(), bytes.len()), (want, 0), "{what}");
+    }
+    // A list needs no range and prints a stopping of 0.
+    assert_eq!(calculate(cl, 0, &ion).0, "ok");
+    // Without any mass in column 4 the mass percentages are the atomic ones.
+    assert_eq!(calculate(cl, 1000, &[(14, 4, 0)]), calculate(cl, 1000, &[]));
 }
 
 #[test]

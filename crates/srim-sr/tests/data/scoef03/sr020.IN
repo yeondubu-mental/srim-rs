@@ -1,0 +1,16 @@
+---Stopping/Range Input Data (Number-format: Period = Decimal Point)
+---Output File Name
+"Fuzz 020.txt"
+---Ion(Z), Ion Mass(u)
+17   34.969
+---Target Data: (Solid=0,Gas=1), Density(g/cm3), Compound Corr.
+1    .00233951    1
+---Number of Target Elements
+ 2 
+---Target Elements: (Z), Target name, Stoich, Target Mass(u)
+33   "Arsenic"   10.653   76
+15   "Phosphorus"   0.0224   30.974
+---Output Stopping Units (1-8)
+ 5
+---Ion Energy : E-Min(keV), E-Max(keV)
+ 7.92    500000

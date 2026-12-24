@@ -1,11 +1,11 @@
 //! Constants of a run (`TRIMSTART`, 0x44efc0 and 0x44f8c0).
 
 use crate::dat::{self, Field, Selection};
-use crate::error::{Result, TrimError, SUBSCRIPT};
+use crate::error::{Result, TrimError, DIVISION_BY_ZERO, SUBSCRIPT};
 use crate::num::Num;
 use srim_io::trimin::TrimInput;
 use srim_io::VbNum;
-use srim_sr::stopping::{layer_fractions, mean_mass, StoppingTables, GRID_POINTS};
+use srim_sr::stopping::{layer_fractions, mean_mass, Coefficients, StoppingTables, GRID_POINTS};
 use srim_x87::client::{cos, energy_axis, power, power_chain, sin};
 use srim_x87::raw::{add, div, mul, sqrt};
 use srim_x87::F80;
@@ -197,7 +197,7 @@ fn plot_width(input: &TrimInput, total: Num) -> (Num, Num, Num) {
 }
 
 impl Setup {
-    pub fn new(input: &TrimInput, dat_source: Option<DatSource>, recoil_limit: f64) -> Result<Setup> {
+    pub fn new(input: &TrimInput, dat_source: Option<DatSource>, recoil_limit: f64, k: &Coefficients) -> Result<Setup> {
         let mode = Mode::from_input(input.cascade)?;
         let species = input.elements.len() + 1;
         let n = input.elements.len();
@@ -221,6 +221,10 @@ impl Setup {
             bottom.push(total);
         }
         let (xmin, xmax, bin_width) = plot_width(input, total);
+        // Xmin = Xmax: TRIM divides by the bin width before it opens a file.
+        if bin_width.v() == 0.0 {
+            return Err(DIVISION_BY_ZERO);
+        }
         // Whole-number widths add up to a Long, which a Single meets as a Double.
         let single_bottom = bottom.iter().map(|b| if let Num::Int(v) = b { *v as f64 } else { single(b.v()) }).collect();
         let (bottom, total): (Vec<f64>, f64) = (bottom.into_iter().map(Num::v).collect(), total.v());
@@ -314,7 +318,7 @@ impl Setup {
             step: axis.step,
             ratio: axis.es,
             edges,
-            stopping: StoppingTables::from_trim_input(input)?,
+            stopping: StoppingTables::from_trim_input_with(k, input)?,
             dat: None,
             dat_rows: 0,
             recoil_limit,

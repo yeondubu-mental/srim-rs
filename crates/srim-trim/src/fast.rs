@@ -12,7 +12,7 @@ use crate::num::Num;
 use crate::output::{Output, Particle};
 use crate::output3d;
 use crate::rng::Rng;
-use crate::run::{distributions, ion_count, prepare_directory, read, recoil_limit, summary, Options, Summary};
+use crate::run::{distributions, ion_count, prepare_directory, read, summary, Options, Summary};
 use crate::setup::{Mode, Setup, PI, STOP_ENERGY};
 use crate::tally::Events;
 use srim_io::checkpoint::{Tally, Variant};
@@ -190,7 +190,8 @@ impl<'a> Model<'a> {
             Pair { mu: p.mu, gamma: p.gamma, epsilon: p.epsilon, inverse_screening: 1.0 / p.screening }
         });
         let grid_base = grid_index(LOWEST);
-        let grid = grid_index(setup.e0) + 2 - grid_base;
+        // An ion that starts below the cutoff energy is raised to it after its first flight.
+        let grid = grid_index(setup.e0.max(STOP_ENERGY)) + 2 - grid_base;
         let mut stopping = Vec::with_capacity(setup.stopping.projectiles() * setup.layers.len() * grid);
         for projectile in 0..setup.stopping.projectiles() {
             for layer in 0..setup.layers.len() {
@@ -740,7 +741,8 @@ impl Worker<'_> {
             let ly = s.layer_of(at[0]);
             let length = self.flight(e, at[0], dir[0], ly);
             let loss = self.loss(1, ly, length, length.sqrt(), e);
-            e = (e - loss).clamp(STOP_ENERGY, s.e0);
+            // As in TRIM the cutoff comes last, so it also wins over a lower E0.
+            e = (e - loss).min(s.e0).max(STOP_ENERGY);
             let from = at[0];
             for k in 0..3 {
                 at[k] += length * dir[k];
@@ -897,7 +899,7 @@ pub fn run_fast(trim_in: impl AsRef<Path>, output_dir: impl AsRef<Path>, options
     input.file_collisions = 0;
     input.file_exyz = 0.into();
     let ions = ion_count(input.number_ions)?;
-    let setup = Setup::new(&input, None, recoil_limit(options.settings.as_ref()))?;
+    let setup = options.setup(&input, None)?;
     if setup.bin_width.v().is_nan() || setup.bin_width.v() <= 0.0 {
         return Err(TrimError::input("the plot window must have a positive width"));
     }
@@ -929,10 +931,11 @@ pub fn run_fast(trim_in: impl AsRef<Path>, output_dir: impl AsRef<Path>, options
     events.out.finish()?;
     result?;
     totals.store(&mut events, model.inverse);
-    let state = distributions(&input, &events, ions, Num::R8(totals.last_energy), None)?;
+    let averages = events.statistics(Num::Int(ions.into()))?;
+    let state = distributions(&input, &events, &averages, ions, Num::R8(totals.last_energy), None)?;
     state.write_all(output_dir)?;
     if options.write_3d {
         output3d::write(&state, output_dir)?;
     }
-    summary(&events, ions, totals.random_numbers, 0, totals.stack_limit_reached)
+    Ok(summary(&events, &averages, ions, totals.random_numbers, 0, totals.stack_limit_reached))
 }

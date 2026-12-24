@@ -3,11 +3,14 @@
 //!
 //! `tests/native` holds the cases, and every input as a blob named by its hash. The
 //! `fuzz.*` cases come from `tools/fuzz_oracle.py`. Their 3D files were not made
-//! (`no_3d`), and all date lines are set to one time.
+//! (`no_3d`), and all date lines are set to one time. Those with `scoef03` were
+//! calculated with the edited table of the srim-sr tests.
 
 use srim_io::sha256_hex;
+use srim_io::tables::ScoefTable;
 use srim_io::trim_output::DistributionFile;
-use srim_io::trimin::TrimSettings;
+use srim_io::trimin::{TrimInput, TrimSettings};
+use srim_sr::Coefficients;
 use srim_trim::{resume, resume_with_distributions, run, Options, Resume, Timestamp, TrimError, FILES_3D, RESTORE_DIRECTORY};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -83,6 +86,10 @@ fn check(rows: &Rows, work: &Path, resume_3d: bool) -> Vec<String> {
         date: Timestamp::parse(one("date").unwrap()).unwrap(),
         cascade_file: one("cascade_file").map(|v| v == "yes"),
         settings,
+        coefficients: one("scoef03").map(|_| {
+            let table = concat!(env!("CARGO_MANIFEST_DIR"), "/../srim-sr/tests/data/scoef03/SCOEF03.DAT");
+            Coefficients::read(table).unwrap()
+        }),
         write_3d: (fresh && one("no_3d").is_none()) || resume_3d,
     });
     let result = options.and_then(|options| {
@@ -169,10 +176,41 @@ fn resumed_run_writes_the_3d_files() {
     std::fs::remove_dir_all(&work).unwrap();
 }
 
+/// Unlike SRModule, TRIM calculates on with an electronic stopping of 0 or less. Only a
+/// failing `Log` or division in the stopping powers ends it, before it opens a file.
+#[test]
+fn degenerate_stopping_coefficients() {
+    let work = std::env::temp_dir().join(format!("srim-native-scoef03-{}", std::process::id()));
+    let input = TrimInput::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fast/thin_ne_si.in")).unwrap();
+    std::fs::create_dir_all(&work).unwrap();
+    let run = |ion: (i32, i32), energy: i32, cells: &[(usize, usize, i32)]| {
+        let mut table = ScoefTable::stock().unwrap();
+        for &(z, column, value) in cells {
+            table.rows[z - 1].coefficients[column - 1] = value.into();
+        }
+        let mut input = input.clone();
+        (input.ion_z, input.ion_mass, input.energy, input.number_ions) = (ion.0, ion.1.into(), energy.into(), 5.into());
+        input.write(work.join("TRIM.IN")).unwrap();
+        let options = Options { coefficients: Some(Coefficients::new(&table)), ..Options::default() };
+        let result = run(work.join("TRIM.IN"), work.join("out"), &options);
+        let files = std::fs::read_dir(work.join("out")).map_or(0, |files| files.count());
+        let _ = std::fs::remove_dir_all(work.join("out"));
+        (result.map_or_else(|e| e.code().unwrap_or_else(|| panic!("{e}")), |_| 0), files > 0)
+    };
+    let fit: Vec<_> = (21..=30).map(|column| (14, column, i32::from(column == 28))).collect();
+    let (he, be, cl) = ((2, 4), (4, 9), (17, 35));
+    assert_eq!(run(cl, 100, &[(14, 28, -1)]), (5, false), "Log(-E)");
+    assert_eq!(run(cl, 100, &fit), (6, false), "0 / 0");
+    assert_eq!(run(be, 400000, &[(4, 91, 0), (4, 92, 0)]), (11, false), "x / 0 in the effective charge");
+    assert_eq!(run(he, 100, &[(14, 30, -9)]), (0, true), "negative stopping");
+    assert_eq!(run(cl, 100, &[(14, 25, 0)]), (0, true), "no stopping");
+    std::fs::remove_dir_all(&work).unwrap();
+}
+
 #[test]
 fn native_sessions() {
     let cases = cases(CASES);
-    assert_eq!(cases.len(), 362 + 21 + 5 + 5);
+    assert_eq!(cases.len(), 362 + 21 + 5 + 5 + 17 + 4);
     let filter = &std::env::var("SRIM_NATIVE_CASE").unwrap_or_default();
     let work = std::env::temp_dir().join(format!("srim-native-{}", std::process::id()));
     let (next, files) = (AtomicUsize::new(0), AtomicUsize::new(0));

@@ -12,3 +12,4 @@ srim-x87 = { path = "../srim-x87" }
 srim-io = { path = "../srim-io" }
 srim-sr = { path = "../srim-sr" }
 srim-trim = { path = "../srim-trim" }
+srim-builder = { path = "../srim-builder" }

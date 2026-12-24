@@ -2,7 +2,7 @@
 //! number rounded and stored as the original does.
 
 use crate::dat::{Field, Row};
-use crate::error::{Result, INVALID_NULL, SUBSCRIPT, TYPE_MISMATCH};
+use crate::error::{Result, TrimError, INVALID_NULL, SUBSCRIPT, TYPE_MISMATCH};
 use crate::num::{to_single, Num};
 use crate::output::Particle;
 use crate::rng::Rng;
@@ -62,6 +62,8 @@ pub struct Start {
     pub replay_sine: Option<f64>,
     /// A rejected last row ([`crate::dat::Selection::rejected_last`]).
     pub rejected: bool,
+    /// Number of the row in TRIM.DAT, rejected ones included.
+    pub dat_row: i32,
 }
 
 /// Position and direction of the running ion.
@@ -376,6 +378,11 @@ impl<'a> Engine<'a> {
             } else {
                 sub(x, xmin)
             };
+            // Xmin above Xmax: every path is longer than a negative distance and none is
+            // shorter than a negative bin, the only way out of a quick run's loop.
+            if distance < 0.0 && s.mode.is_quick() && width.v() <= 0.0 {
+                return Err(TrimError::NonTermination);
+            }
             while mul(length, cx).abs() > distance {
                 length = mul(length, self.rng.draw());
                 let depth = mul(length, cx).abs();
@@ -587,6 +594,7 @@ impl<'a> Engine<'a> {
     /// Ion number `number`; `row` comes from TRIM.DAT.
     pub fn ion(&mut self, number: i32, row: Option<&Row>, start: Start) -> Result<()> {
         self.events.ion = number;
+        self.events.dat_row = start.dat_row;
         if let Some(row) = row.filter(|_| self.setup.mode.is_pka()) {
             return self.recoil(row, start);
         }

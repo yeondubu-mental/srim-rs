@@ -1,5 +1,7 @@
 //! Run every reference case and compare each file with the original's.
 
+use srim_io::trim_output::DistributionFile;
+use srim_io::trimin::TrimInput;
 use srim_trim::{Options, RESTORE_DIRECTORY};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -17,19 +19,23 @@ pub struct Outcome {
     pub raw: usize,
     pub dated: usize,
     pub different: Vec<String>,
+    /// Files that TRIM.IN does not ask for and the reference does not hold.
+    pub unexpected: Vec<String>,
+    /// Number of the other files that the reference does not hold.
+    pub absent: usize,
     pub error: Option<String>,
     pub time: Duration,
 }
 
 impl Outcome {
     pub fn passed(&self) -> bool {
-        self.different.is_empty() && self.error.is_none() && self.raw + self.dated > 0
+        self.different.is_empty() && self.unexpected.is_empty() && self.error.is_none() && self.raw + self.dated > 0
     }
 
     fn compare(&mut self, name: &str, ours: &Path, reference: &Path) {
         match (std::fs::read(ours), std::fs::read(reference)) {
             (Ok(a), Ok(b)) if a == b => self.raw += 1,
-            (Ok(a), Ok(b)) if !name.ends_with(".sav") && without_dates(&a) == without_dates(&b) => self.dated += 1,
+            (Ok(a), Ok(b)) if name.ends_with(".txt") && without_dates(&a) == without_dates(&b) => self.dated += 1,
             _ => self.different.push(name.to_owned()),
         }
     }
@@ -39,12 +45,12 @@ fn without_dates(bytes: &[u8]) -> Vec<&[u8]> {
     bytes.split_inclusive(|b| *b == b'\n').filter(|l| !DATE_LINES.iter().any(|d| l.trim_ascii_start().starts_with(d))).collect()
 }
 
-/// File names in `directory` with one of the extensions, sorted.
+/// File names in `directory` with the extension, which TRIM also writes as `.SAV`, sorted.
 fn names(directory: &Path, extension: &str) -> std::io::Result<Vec<String>> {
     let mut out = Vec::new();
     for entry in std::fs::read_dir(directory)? {
         let name = entry?.file_name().to_string_lossy().into_owned();
-        if name.ends_with(extension) {
+        if name.to_ascii_lowercase().ends_with(extension) {
             out.push(name);
         }
     }
@@ -52,18 +58,45 @@ fn names(directory: &Path, extension: &str) -> std::io::Result<Vec<String>> {
     Ok(out)
 }
 
+/// Whether TRIM writes the text file `name` for this input.
+fn requested(input: &TrimInput, cascade_file: Option<bool>, name: &str) -> bool {
+    let [back, transmitted, sputtered] = [input.file_backscatt, input.file_transmit, input.file_sputtered].map(|f| f == 1);
+    match name {
+        "BACKSCAT.txt" => back,
+        "TRANSMIT.txt" => transmitted,
+        "SPUTTER.txt" => sputtered,
+        "TRIMOUT.txt" => back || transmitted || sputtered,
+        "RANGE_3D.txt" => input.file_ranges == 1,
+        "COLLISON.txt" => cascade_file.unwrap_or(input.file_collisions > 0),
+        "EXYZ.txt" => input.file_exyz.as_f64() > 0.0,
+        _ => DistributionFile::ALL.iter().any(|f| f.file_name() == name),
+    }
+}
+
+/// Compare every file in `case` with the one in `out`, and list those only `out` has.
+fn compare_files(case: &Path, out: &Path, requested: impl Fn(&str) -> bool, outcome: &mut Outcome) -> std::io::Result<()> {
+    for (extension, ours) in [(".txt", out.to_owned()), (".sav", out.join(RESTORE_DIRECTORY))] {
+        let frozen = names(case, extension)?;
+        for name in &frozen {
+            outcome.compare(name, &ours.join(name), &case.join(name));
+        }
+        for name in names(&ours, extension)?.into_iter().filter(|n| !frozen.contains(n)) {
+            if extension == ".sav" || requested(&name) {
+                outcome.absent += 1;
+            } else {
+                outcome.unexpected.push(name);
+            }
+        }
+    }
+    Ok(())
+}
+
 fn trim_case(case: &Path, out: &Path, outcome: &mut Outcome) -> Result<(), Box<dyn std::error::Error>> {
-    let input = srim_io::trimin::TrimInput::read(case.join("TRIM.IN"))?;
+    let input = TrimInput::read(case.join("TRIM.IN"))?;
     // TRIM asks in types 6 and 8 whether to write COLLISON.txt; the reference shows the answer.
     let cascade_file = matches!(input.cascade, 6 | 8).then(|| case.join("COLLISON.txt").exists());
     srim_trim::run(case.join("TRIM.IN"), out, &Options { cascade_file, ..Options::default() })?;
-    for name in names(case, ".txt")? {
-        outcome.compare(&name, &out.join(&name), &case.join(&name));
-    }
-    for name in names(case, ".sav")? {
-        outcome.compare(&name, &out.join(RESTORE_DIRECTORY).join(&name), &case.join(&name));
-    }
-    Ok(())
+    Ok(compare_files(case, out, |name| requested(&input, cascade_file, name), outcome)?)
 }
 
 fn sr_case(case: &Path, out: &Path, outcome: &mut Outcome) -> Result<(), Box<dyn std::error::Error>> {

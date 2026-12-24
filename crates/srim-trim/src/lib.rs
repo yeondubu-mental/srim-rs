@@ -15,6 +15,7 @@ mod fastmath;
 pub mod num;
 pub mod output;
 pub mod output3d;
+mod previous;
 pub mod rng;
 mod run;
 pub mod setup;

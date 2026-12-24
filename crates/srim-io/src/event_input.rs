@@ -83,18 +83,22 @@ pub fn convert_event_bytes(data: &[u8]) -> Result<Vec<u8>> {
     Ok(byte_lines(data).get(info.header_lines - 10..).unwrap_or_default().concat())
 }
 
+fn named(path: &Path) -> impl Fn(std::io::Error) -> Error + '_ {
+    move |e| Error::Io(e.kind(), format!("{}: {e}", path.display()))
+}
+
 /// Create `destination`, which must not exist yet.
 fn write_new(destination: &Path, data: &[u8]) -> Result<()> {
     if let Some(parent) = destination.parent() {
-        std::fs::create_dir_all(parent)?;
+        std::fs::create_dir_all(parent).map_err(named(parent))?;
     }
-    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(destination)?;
-    Ok(file.write_all(data)?)
+    let file = std::fs::OpenOptions::new().write(true).create_new(true).open(destination);
+    file.and_then(|mut f| f.write_all(data)).map_err(named(destination))
 }
 
 /// Validate `source`, then copy its bytes unchanged to a new file.
 pub fn copy_event_input(source: impl AsRef<Path>, destination: impl AsRef<Path>) -> Result<EventInfo> {
-    let data = std::fs::read(source)?;
+    let data = std::fs::read(&source).map_err(named(source.as_ref()))?;
     let info = inspect_event_input(&data)?;
     write_new(destination.as_ref(), &data)?;
     Ok(info)
@@ -103,7 +107,7 @@ pub fn copy_event_input(source: impl AsRef<Path>, destination: impl AsRef<Path>)
 /// Write [`convert_event_bytes`] of `source` to a new file. The returned
 /// header length is that of the source.
 pub fn convert_event_output(source: impl AsRef<Path>, destination: impl AsRef<Path>) -> Result<EventInfo> {
-    let data = std::fs::read(source)?;
+    let data = std::fs::read(&source).map_err(named(source.as_ref()))?;
     let info = inspect_event_input(&data)?;
     write_new(destination.as_ref(), &convert_event_bytes(&data)?)?;
     Ok(info)

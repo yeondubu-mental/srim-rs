@@ -102,9 +102,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "srim-builder"
+version = "0.1.0"
+dependencies = [
+ "srim-io",
+ "srim-sr",
+ "srim-x87",
+]
+
+[[package]]
 name = "srim-cli"
 version = "0.1.0"
 dependencies = [
+ "srim-builder",
  "srim-io",
  "srim-sr",
  "srim-trim",
@@ -120,6 +130,7 @@ name = "srim-py"
 version = "0.1.0"
 dependencies = [
  "pyo3",
+ "srim-builder",
  "srim-cli",
  "srim-io",
  "srim-sr",

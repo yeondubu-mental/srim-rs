@@ -68,13 +68,16 @@ A calculation that stops with a VB run-time error raises `SrimError`; `code` hol
 
 ## 7.5 Verification
 
-All rows were run again for this manual on 24 December 2026 (macOS ARM64, commit `aa836fe`).
+All rows were verified on 24 December 2026 (macOS ARM64, post-fuzz closure including `srim-builder`, edited `SCOEF03`, and resume boundaries).
 
 | Compared with | Result |
 |---|---|
 | reference cases of SRIM-2013 | 115/115 cases, 600/600 files: 543 byte for byte, 57 except for the date line |
-| native TRIM runs, Sessions 05–10 | 362/362 runs, 7,307 files |
-| native SR outputs | 250/250 |
+| recorded native TRIM runs (Sessions 05–10 + fuzz, resume, window, edited `SCOEF03`) | 414/414 runs, 0 mismatches |
+| recorded native SR outputs (stock + fuzz + edited `SCOEF03`) | 289/289 (250 stock + 5 fuzz + 34 edited `SCOEF03`) + 24 extreme-cell checks |
+| unseen `seed 90210` across all 10 oracle suites (`sr`, `list`, `trim`, `dat`, `resume` × regular / `--whole`) | 100/100 (94 matched + 6 identically stopped, 0 mismatches) |
+| unseen `seed 90211` (`resume` & `resume --whole`) + zero-new-ion resume boundaries | 20/20 + 68/68 runs, 0 mismatches |
+| `srim-builder` (`TIN.exe` / `SR.exe` input files & Core-Bond chemistry) | 42/42 native files, 92/92 elements, 357/357 compounds, 30,000/30,000 random choices |
 | x87 requests against the native helper | 5,042,024 requests, 8,681,344 result words, 0 bits different |
 
 | Reference cases | Number |

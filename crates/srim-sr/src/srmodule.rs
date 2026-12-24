@@ -85,6 +85,18 @@ pub fn electronic_stopping(
     store(mul(mul(stop_core(k, z1, z2, per_mass, gas)?, phase), 10.0))
 }
 
+/// [`electronic_stopping`] of one target element at every energy. The original then
+/// calculates `1 / 0` if one of the values is negative (0x405da5, 0x410568).
+fn element_stopping(k: &Coefficients, table: &SrTable, mass: VbNum, z2: usize, energies: &[VbNum]) -> Result<Vec<f64>> {
+    let (z1, gas, correction) = (table.ion_z(), table.is_gas(), table.input.correction.as_f64());
+    let stopping = |&energy| electronic_stopping(k, z1, mass, z2, energy, gas, correction);
+    let values = energies.iter().map(stopping).collect::<Result<Vec<_>>>()?;
+    if values.iter().any(|s| *s < 0.0) {
+        return Err(SrError::DIVISION_BY_ZERO);
+    }
+    Ok(values)
+}
+
 /// Dimensionless nuclear stopping with the SNUC03 fit of one pair.
 pub fn reduced_nuclear_stopping(epsilon: f64, record: &SnucRecord) -> Result<f64> {
     let [a, b, c, d] = record.fields;
@@ -200,6 +212,10 @@ pub struct MomentStep {
 impl RangeMoments {
     /// The state at 1.1 eV.
     pub fn entry(energy: f64, q: f64, gamma: f64, electronic: f64, nuclear: f64, variance: f64) -> Result<Self> {
+        if electronic == 0.0 {
+            // 0x4083db: the original also calculates the range `E / (0.5 * Se)`.
+            return Err(SrError::DIVISION_BY_ZERO);
+        }
         if [q, gamma, electronic, nuclear, variance].iter().any(|v| *v <= 0.0) {
             return Err(SrError::domain("the entry state needs positive stopping and pair parameters"));
         }
@@ -540,19 +556,18 @@ impl Support {
         }
         // A full table converts the mass to Double before it divides.
         let mass = VbNum::Double(table.input.ion_mass.as_f64());
-        let (gas, correction) = (table.is_gas(), table.input.correction.as_f64());
+        let energies: Vec<VbNum> = energy.iter().map(|&e| e.into()).collect();
         // The range loop forms this factor without the double rounding of `conversion`.
         let factor = 0.60223 * table.input.density.as_f64() / table.mean_mass;
-        let (mut value, mut single_target) = (Vec::new(), Vec::new());
-        for &e in &energy {
-            let mut sum = 0.0;
-            for (t, &w) in table.targets.iter().zip(&table.fractions) {
-                let s = electronic_stopping(k, table.ion_z(), mass, t.z, e.into(), gas, correction)?;
-                single_target.push(s * factor);
-                sum = add(sum, mul(s, w));
+        let (mut sums, mut single_target) = (vec![0.0; energy.len()], Vec::new());
+        for (t, &w) in table.targets.iter().zip(&table.fractions) {
+            let values = element_stopping(k, table, mass, t.z, &energies)?;
+            for (sum, s) in sums.iter_mut().zip(&values) {
+                *sum = add(*sum, mul(*s, w));
             }
-            value.push(store(mul(sum, factor))?);
+            single_target = values.iter().map(|s| s * factor).collect();
         }
+        let value = sums.iter().map(|&sum| store(mul(sum, factor))).collect::<Result<_>>()?;
         Ok(Support { energy, value, single_target })
     }
 
@@ -826,14 +841,18 @@ pub fn calculate_list(k: &Coefficients, snuc: &SnucTable, si: &SrInput) -> Resul
         .iter()
         .map(|t| snuc.pair(z1.min(t.z), z1.max(t.z)).ok_or_else(|| SrError::input("no SNUC03 pair")))
         .collect::<Result<Vec<_>>>()?;
-    for &energy in &si.energies {
-        let e = energy.as_f64();
-        let (mut electronic, mut nuclear) = (0.0, 0.0);
-        for ((t, &w), pair) in table.targets.iter().zip(&table.fractions).zip(&pairs) {
-            let se = electronic_stopping(k, z1, m1, t.z, energy, table.is_gas(), correction)?;
-            electronic = add(electronic, mul(se, w));
-            nuclear = add(nuclear, mul(pair_nuclear_stopping(e, z1, m1.as_f64(), t.z, t.mass, pair)?, w));
+    let mut sums = vec![(0.0, 0.0); si.energies.len()];
+    for ((t, &w), pair) in table.targets.iter().zip(&table.fractions).zip(&pairs) {
+        for (sum, se) in sums.iter_mut().zip(element_stopping(k, &table, m1, t.z, &si.energies)?) {
+            sum.0 = add(sum.0, mul(se, w));
         }
+        for (sum, energy) in sums.iter_mut().zip(&si.energies) {
+            let sn = pair_nuclear_stopping(energy.as_f64(), z1, m1.as_f64(), t.z, t.mass, pair)?;
+            sum.1 = add(sum.1, mul(sn, w));
+        }
+    }
+    for (&energy, (mut electronic, nuclear)) in si.energies.iter().zip(sums) {
+        let e = energy.as_f64();
         if correction != 0.0 && correction != 1.0 && e < 10000.0 {
             // A second, H-shaped fade for every ion; here each step is stored.
             let (_, root) = energy_and_root(energy, m1)?;
@@ -852,9 +871,14 @@ pub fn calculate_list(k: &Coefficients, snuc: &SnucTable, si: &SrInput) -> Resul
 
 /// Table or list mode, as the input selects, with the stock data.
 pub fn calculate(si: &SrInput) -> std::result::Result<SrTable, Failure> {
+    calculate_with(Coefficients::stock(), si)
+}
+
+/// [`calculate`] with other coefficients of the electronic stopping.
+pub fn calculate_with(k: &Coefficients, si: &SrInput) -> std::result::Result<SrTable, Failure> {
     if is_list(si) {
-        calculate_list(Coefficients::stock(), stock_snuc(), si).map_err(|e| (e, None))
+        calculate_list(k, stock_snuc(), si).map_err(|e| (e, None))
     } else {
-        calculate_table(Coefficients::stock(), si, false)
+        calculate_table(k, si, false)
     }
 }

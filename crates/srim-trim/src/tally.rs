@@ -76,6 +76,8 @@ pub struct Events {
     pub transmitted: i32,
 
     pub ion: i32,
+    /// Row of TRIM.DAT the ion or recoil comes from.
+    pub dat_row: i32,
     pub state: State,
     /// Lateral bin of the recoil's start, used for the whole cascade.
     cascade_bin: usize,
@@ -138,6 +140,7 @@ impl Events {
             backscattered: 0,
             transmitted: 0,
             ion: 0,
+            dat_row: 0,
             state: State { p: nowhere, layer: 0 },
             cascade_bin: 1,
             atom: 1,
@@ -288,8 +291,10 @@ impl Events {
         put(b2, v * f2);
         if (b1 - b2).abs() > 1 {
             let part = v * middle;
+            // A `For` loop: no bin lies between when a negative bin width or a depth in
+            // quotes turns the bins against the direction.
             let mut i = b1 + step;
-            while i != b2 {
+            while (b2 - i) * step > 0 {
                 put(i, part);
                 i += step;
             }
@@ -548,7 +553,7 @@ impl Events {
         self.require_collision_file()?;
         self.cascade_line = 1;
         let row = self.collision_fields(species, transfer)?;
-        self.out.cascade_start(&row, self.z[first.species as usize], first.at.map(Num::F32))?;
+        self.out.cascade_start(&row, self.dat_row, self.z[first.species as usize], first.at.map(Num::F32))?;
         self.cascade_line = 2;
         Ok(())
     }

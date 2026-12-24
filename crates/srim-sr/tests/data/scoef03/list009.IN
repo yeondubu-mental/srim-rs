@@ -1,0 +1,28 @@
+---Stopping/Range Input Data (Number-format: Period = Decimal Point)
+---Output File Name
+"Fuzz 009.txt"
+---Ion(Z), Ion Mass(u)
+39   88.906
+---Target Data: (Solid=0,Gas=1), Density(g/cm3), Compound Corr.
+1    .0000728149    1.134833
+---Number of Target Elements
+ 2 
+---Target Elements: (Z), Target name, Stoich, Target Mass(u)
+53   "Iodine"   0.03   126.9
+49   "Indium"   .643698   114.82
+---Output Stopping Units (1-8)
+ 2
+---Ion Energy : E-Min(keV), E-Max(keV)
+ 0    0
+26.41251
+244000
+990
+261246
+3303.13
+9.656156
+4202.6
+7820
+0.606115
+1
+.1799182
+0
